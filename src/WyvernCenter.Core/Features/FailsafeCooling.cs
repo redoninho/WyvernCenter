@@ -42,13 +42,19 @@ public sealed class FailsafeCooling
         UserFanChanged = false;
         // The firmware's own Cooler Boost where it can be set: real full speed whatever the curves say, and nothing
         // else about the fans has to change (or be put back).
+        // Engaged while "Verify my laptop" is changing the fans: what is set right now is a test value, not the user's.
+        // So don't keep it as the state to return to; the caller puts the real fans back when the hold ends.
+        var testing = _ec.Testing;
         if (BoostWritable)
         {
-            if (!_viaBoost) _boostBefore = _ec.TryGet(Boost);
+            if (!_viaBoost) _boostBefore = testing ? 0 : _ec.TryGet(Boost);
             _viaBoost = true;
+            if (testing) UserFanChanged = true;
             return new[] { _ec.Set(Boost, 1) };
         }
-        return Fallback();
+        var results = Fallback();
+        if (testing) UserFanChanged = true;
+        return results;
     }
 
     public IReadOnlyList<SetResult> Enforce()

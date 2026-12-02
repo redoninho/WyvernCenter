@@ -187,6 +187,7 @@ public sealed class ProfilesForm : Form, IFitsHeight
         editorsTop = R.Y;
         cpuEditor = R.Add(new CurveEditor { Title = "CPU fan", Accent = Theme.Cpu }, 260);
         gpuEditor = R.Add(new CurveEditor { Title = "GPU fan", Accent = Theme.Gpu }, 260);
+        cpuEditor.MaxRpm = gpuEditor.MaxRpm = app.FanMaxRpm; // once measured, the grid also reads in RPM
         cpuEditor.CurveChanged += (_, _) => { var v = cpuEditor.Speeds; Edit(p => p.CpuCurve = v); };
         gpuEditor.CurveChanged += (_, _) => { var v = gpuEditor.Speeds; Edit(p => p.GpuCurve = v); };
         fanTools = R.Row(2, 30, _ => new RButton { Secondary = true, BorderColor = Theme.Gray });

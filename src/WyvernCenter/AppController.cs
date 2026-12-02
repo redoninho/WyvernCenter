@@ -21,7 +21,7 @@ public readonly record struct Sensors(int? CpuTemp, int? CpuFan, int? GpuTemp, i
 /// </summary>
 public sealed class AppController : ApplicationContext
 {
-    public const string Version = "0.5.6";
+    public const string Version = "0.5.7";
 
     public AppSettings Settings { get; }
     public EcController Ec { get; }
@@ -99,13 +99,26 @@ public sealed class AppController : ApplicationContext
         Settings = SecureStorage.Ready ? AppSettings.Load() : new AppSettings();
         Theme.UserScale = Math.Clamp(Settings.UiScale, 70, 125) / 100f;
         IsAdmin = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+        var demo = false;
+#if DEBUG
+        demo = Demo.On; // a simulated laptop (see Demo.cs): never compiled into a release
+        if (demo) IsAdmin = true;
+#endif
         log = new WriteLog(Path.Combine(AppSettings.Dir, "log.txt"));
         cpu = new WindowsCpuPower(Path.Combine(AppSettings.Dir, "cpu-originals.json"));
 
         ModelProfile? profile = null;
         IScmTransport scm = new UnavailableScm();
         string? notFound = null;
-        try
+#if DEBUG
+        if (demo && Wmi2Ec.Detect(new DemoWmi2(), _ => { }) is { } simulated)
+        {
+            wmi2 = simulated;
+            Interface = FirmwareInterface.Wmi2;
+            FirmwareId = simulated.Firmware;
+        }
+#endif
+        if (!demo) try
         {
             // SCM0 (WMI v1 laptops): MSI's root\WMI classes first, the proven route on the GF63. Those classes come from
             // MSI's software, so without it the same firmware blocks are opened by GUID.
@@ -126,7 +139,7 @@ public sealed class AppController : ApplicationContext
             }
             else byGuid.Dispose();
         }
-        if (FirmwareId == "" && IsAdmin && GuidWmi2Transport.TryOpen(log.Append) is { } transport)
+        if (!demo && FirmwareId == "" && IsAdmin && GuidWmi2Transport.TryOpen(log.Append) is { } transport)
         {
             // WMI v2 (11th gen+): the firmware's MSI_ACPI GUID, read-only in this version.
             if (Wmi2Ec.Detect(transport, log.Append) is { } detected)
@@ -141,6 +154,14 @@ public sealed class AppController : ApplicationContext
         {
             var match = ProfileCatalog.Resolve(WyvernCenter.Core.Profile.FirmwareId.Version(FirmwareId), Interface);
             (profile, Support) = (match.Profile, match.Support);
+            // What this laptop measured about its own fans in "Verify my laptop" (kept per firmware). On a laptop
+            // without a profile it switches custom fan curves on; the experimental opt-in still decides about writing.
+            if (Settings.FanCalibration is { } cal && cal.Firmware == FirmwareId)
+            {
+                FanCalibration = cal;
+                if (Support == ModelSupport.Generic && profile is not null && cal.UnlocksCurves)
+                    profile = ProfileCatalog.WithFanCalibration(profile, cal.FanMode!.Value, cal.Scale!.Value);
+            }
         }
         else Status = IsAdmin ? "MSI firmware interface not found" + (notFound is null ? "." : ": " + notFound) : "Run as administrator to control the laptop.";
         scmTransport = scm;
@@ -152,6 +173,7 @@ public sealed class AppController : ApplicationContext
             Status = Support switch
             {
                 ModelSupport.SameBoard when ExperimentalOn => $"Experimental: firmware {FirmwareId} isn't confirmed yet; changes are allowed.",
+                ModelSupport.Generic when ExperimentalOn && FanCurveRules.Writable(profile) => "Set up on this laptop: changes are allowed, fan curves use the values it measured.",
                 ModelSupport.Generic when ExperimentalOn => "Experimental: generic MSI support; changes are allowed (no fan curves).",
                 ModelSupport.SameBoard => $"Firmware {FirmwareId} isn't confirmed yet: monitoring only (Settings → This laptop).",
                 ModelSupport.Generic => "This MSI model has no profile yet: monitoring only (Settings → This laptop).",
@@ -159,7 +181,7 @@ public sealed class AppController : ApplicationContext
             };
 
         // Fail closed: without a trusted place for the snapshot and log, no hardware writes.
-        if (IsAdmin && SecureStorage.Ready)
+        if (IsAdmin && SecureStorage.Ready && !demo)
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 if (StartupTask.RepairIfOld() is { } repaired) log.Append(repaired);
@@ -205,7 +227,7 @@ public sealed class AppController : ApplicationContext
         if (DisplayDevice is not null) RefreshRates = WyvernCenter.Core.Features.DisplayRefresh.SupportedRates(DisplayDevice);
 
         var menu = new ContextMenuStrip { Renderer = new DarkMenuRenderer() };
-        tray = new NotifyIcon { Text = "Wyvern Center", ContextMenuStrip = menu, Visible = true };
+        tray = new NotifyIcon { Text = "Wyvern Center", ContextMenuStrip = menu, Visible = !demo };
         menu.Opening += (_, _) => BuildMenu(menu);
         tray.MouseClick += (_, e) =>
         {
@@ -233,16 +255,23 @@ public sealed class AppController : ApplicationContext
         if (startProfile is { } id && !Ec.ReadOnlyMode) UseProfile(id);
         ProfilesChanged += RebuildMain;
         hotkey.Pressed += CycleProfile;
-        RegisterHotkey();
+        if (!demo) RegisterHotkey();
         overlayHotkey.Pressed += ToggleOverlay;
-        RegisterOverlayHotkey();
+        if (!demo) RegisterOverlayHotkey();
         if (Settings.OverlayOn) Post(() => ShowOverlay(true));
         if (HotkeyError is { } hotkeyError) Post(() => tray.ShowBalloonTip(5000, "Wyvern Center", hotkeyError, ToolTipIcon.Info));
         if (Settings.RefreshAuto) ApplyAutoRefresh();
         // One short use of MSI's service at start, if switched on: read the charge limit and put it back if it was lost.
         hw.Enqueue(() => { RefreshCacheNow(includeBridge: Settings.UseMsiService); ReapplyChargeLimit(); Notify(); });
 
-        tray.BalloonTipClicked += (_, _) => { if (balloonIsUpdate) ShowSettings(); };
+        tray.BalloonTipClicked += (_, _) => { if (balloonIsUpdate) ShowSettings(); else if (balloonIsSetUp) ShowVerify(); };
+        // A laptop without a profile does nothing useful until it is set up: say so at every start, not only in the window.
+        if (NeedsSetUp && !demo)
+            Post(() =>
+            {
+                balloonIsSetUp = true;
+                tray.ShowBalloonTip(10000, "Wyvern Center needs a quick set-up", "This laptop model isn't set up yet, so nothing can be changed. Click here: it takes a few minutes.", ToolTipIcon.Info);
+            });
         if (CanUpdate)
         {
             ThreadPool.QueueUserWorkItem(_ => UpdateInstaller.CleanUp(SecureStorage.InstallDir, UpdateStaging));
@@ -1137,10 +1166,106 @@ public sealed class AppController : ApplicationContext
         }
     }
 
+    // ---- What this laptop measured about its fans ------------------------------------------------
+
+    /// <summary>The fan measurement for this firmware (null until "Verify my laptop" has measured it).</summary>
+    public FanCalibrationData? FanCalibration { get; private set; }
+
+    /// <summary>The fan's top speed, for showing curve points in RPM; null until measured.</summary>
+    public int? FanMaxRpm => FanCalibration?.MaxRpm;
+
+    /// <summary>
+    /// This laptop has no profile of its own (or one for another firmware version) and changes aren't allowed on it
+    /// yet; or they are, but the wizard has just measured what its fan curves need. Either way control can be switched
+    /// on now (the experimental opt-in, bound to this firmware), which takes a restart.
+    /// </summary>
+    public bool CanTurnOnControl => IsAdmin && SecureStorage.Ready && FirmwareId != "" && Support is ModelSupport.Generic or ModelSupport.SameBoard
+        && (!ExperimentalOn || FansJustMeasured);
+
+    /// <summary>A newer laptop without a profile whose fan measurements are in but not in use yet.</summary>
+    private bool FansJustMeasured => Support == ModelSupport.Generic && Interface == FirmwareInterface.Wmi2
+        && FanCalibration?.UnlocksCurves == true && !FanCurveRules.Writable(Ec.Profile);
+
+    /// <summary>Custom fan curves are (or after the restart will be) part of what this laptop can do.</summary>
+    public bool FanCurvesIncluded => FanCurveRules.Writable(Ec.Profile) || FansJustMeasured;
+
+    /// <summary>This kind of laptop needs the two fan measurements before its fan curves can be set.</summary>
+    public bool FanCurvesNeedMeasuring => Support == ModelSupport.Generic && Interface == FirmwareInterface.Wmi2 && !FanCurvesIncluded;
+
+    private bool balloonIsSetUp;
+
+    /// <summary>A laptop Wyvern has no profile for and isn't allowed to change yet: the wizard sets it up.</summary>
+    public bool NeedsSetUp => Support is ModelSupport.Generic or ModelSupport.SameBoard && !ExperimentalOn && CanVerify;
+
+    /// <summary>The fan scale this model's profile uses for its curves; null where curves can't be set (nothing to compare with).</summary>
+    public int? ProfileFanScale => Ec.Profile is { } p && FanCurveRules.Writable(p) ? p.Curve.MaxSpeed : null;
+
+    /// <summary>UI thread. Keeps a finished fan measurement (it replaces an older one for this firmware).</summary>
+    public void SaveFanCalibration(int? fanMode, int? scale, int maxRpm)
+    {
+        if (FirmwareId == "" || maxRpm <= 0) return;
+        // A model with a profile keeps the profile's values; only the top speed is new there.
+        var known = FanCalibration;
+        FanCalibration = new FanCalibrationData(FirmwareId, fanMode ?? known?.FanMode, scale ?? known?.Scale, maxRpm, DateTime.Now);
+        Settings.FanCalibration = FanCalibration;
+        Settings.Save();
+        log.Append($"verify: fans measured: mode {(FanCalibration.FanMode is int m ? $"0x{m:X2}" : "from profile")}, scale {FanCalibration.Scale?.ToString() ?? "unknown"}, top {maxRpm} RPM");
+    }
+
+    /// <summary>
+    /// Allows changes on this laptop (the experimental opt-in, bound to its firmware) and restarts Wyvern Center so
+    /// they take effect, with the fan values it measured.
+    /// </summary>
+    /// <returns>Null when Wyvern is restarting; otherwise why it couldn't (nothing was left half-done).</returns>
+    public string? TurnOnControl()
+    {
+        if (!CanTurnOnControl) return "Control can't be switched on here.";
+        var before = Settings.ExperimentalFirmware;
+        Settings.ExperimentalFirmware = FirmwareId;
+        Settings.Save();
+        if (AppSettings.SaveError is { } error)
+        {
+            Settings.ExperimentalFirmware = before; // not saved: a restart would come back still needing set-up
+            return "Couldn't save the setting: " + error;
+        }
+        log.Append("control switched on for " + FirmwareId + "; restarting");
+        return Restart() ? null : "Saved. Restart Wyvern Center to apply: tray icon → Quit, then start it again.";
+    }
+
+    /// <summary>Starts a fresh copy (it waits for this one's instance lock) and quits.</summary>
+    private bool Restart()
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
+            psi.ArgumentList.Add(Program.RestartedArg);
+            System.Diagnostics.Process.Start(psi)?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            log.Append("restart failed: " + ex.Message);
+            Status = "Restart Wyvern Center to apply: tray icon → Quit, then start it again.";
+            Notify();
+            return false;
+        }
+        Quit();
+        return true;
+    }
+
     // ---- Verify my laptop ----------------------------------------------------------------------
 
     private VerifySession? verify;
     private string VerifyFile => Path.Combine(AppSettings.Dir, "verify.md");
+
+    /// <summary>"Verify my laptop" has been run on this firmware, so a support report carries its results.</summary>
+    public bool HasCheckResults
+    {
+        get
+        {
+            try { return FirmwareId != "" && File.Exists(VerifyFile) && File.ReadAllText(VerifyFile).Contains(FirmwareId, StringComparison.Ordinal); }
+            catch { return false; }
+        }
+    }
 
     /// <summary>The wizard can run: admin rights, a safe data folder and an MSI firmware interface.</summary>
     public bool CanVerify => IsAdmin && SecureStorage.Ready && Ec.Profile is not null;
@@ -1202,6 +1327,18 @@ public sealed class AppController : ApplicationContext
         var rpm = FanRpm.FromTach(Ec.TryGet("cpuFanTachLo"), Ec.TryGet("cpuFanTachHi"))
                   ?? FanRpm.FromTach(Ec.TryGet("gpuFanTachLo"), Ec.TryGet("gpuFanTachHi"));
         Post(() => done(rpm));
+    });
+
+    /// <summary>
+    /// For the fan-scale measurement, read fresh on the hardware queue (the monitor's values can be stale or missing
+    /// while no window is watching): fan RPM, CPU temperature and the firmware's own fan-speed reading.
+    /// </summary>
+    public void VerifyFanReading(Action<int?, int?, int?> done) => hw.Enqueue(() =>
+    {
+        var rpm = FanRpm.FromTach(Ec.TryGet("cpuFanTachLo"), Ec.TryGet("cpuFanTachHi"))
+                  ?? FanRpm.FromTach(Ec.TryGet("gpuFanTachLo"), Ec.TryGet("gpuFanTachHi"));
+        int? temp = Ec.TryGet("cpuTemp"), duty = Ec.TryGet("cpuFan");
+        Post(() => done(rpm, temp, duty));
     });
 
     public void VerifyRead(string setting, Action<int?> done) => hw.Enqueue(() =>
@@ -1529,12 +1666,14 @@ public sealed class AppController : ApplicationContext
     /// Saves a support report (and the ACPI DSDT table) and opens its folder. Reads the hardware only.
     /// <paramref name="done"/> gets the folder, or an error message, on the UI thread.
     /// </summary>
-    public void CreateSupportReport(Action<string?, string?> done) => hw.Enqueue(() =>
+    /// <param name="open">Open the report's folder afterwards (not when the report is being sent instead).</param>
+    public void CreateSupportReport(Action<string?, string?> done, bool open = true) => hw.Enqueue(() =>
     {
         try
         {
             var folder = WriteSupportReport();
             Post(() => done(folder, null));
+            if (!open) return;
             // Full path: this process is elevated, and a bare name would also search the app's (maybe user-writable) folder.
             try { System.Diagnostics.Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"\"{folder}\""); }
             catch { }
@@ -1544,6 +1683,31 @@ public sealed class AppController : ApplicationContext
             Post(() => done(null, ex.Message));
         }
     });
+
+    /// <summary>
+    /// Creates the support report without opening anything, for the "Send support report" window.
+    /// <paramref name="done"/> on the UI thread: the folder and report.md's text, or an error.
+    /// </summary>
+    public void PrepareSupportReport(Action<string?, string?, string?> done) => CreateSupportReport((folder, error) =>
+    {
+        if (folder is null) { done(null, null, error); return; }
+        try { done(folder, File.ReadAllText(Path.Combine(folder, "report.md")), null); }
+        catch (Exception ex) { done(null, null, ex.Message); }
+    }, open: false);
+
+    /// <summary>Opens a saved report's folder in Explorer. Only folders under Wyvern's own reports folder.</summary>
+    public void OpenReportFolder(string folder)
+    {
+        try
+        {
+            var full = Path.GetFullPath(folder);
+            var root = Path.GetFullPath(AppSettings.Dir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !Directory.Exists(full)) return;
+            // Full path: this process is elevated, and a bare name would also search the app's (maybe user-writable) folder.
+            System.Diagnostics.Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"\"{full}\"")?.Dispose();
+        }
+        catch { }
+    }
 
     private string WriteSupportReport()
     {

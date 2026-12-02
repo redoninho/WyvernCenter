@@ -11,11 +11,13 @@ one. A profile is a JSON file in [`src/WyvernCenter.Core/Profiles/`](../src/Wyve
 ## If you own the laptop
 
 1. Install Wyvern Center and run it as administrator. On an unknown model it starts read-only.
-2. Open **Settings → This laptop → Create support report**. A folder opens containing:
+2. Click **Set up this laptop** in the main window and follow it; on the last page click **Send report…**
+   (or use **Settings → This laptop → Send support report**). It opens a new email to info@noptic.net with the report
+   ready to paste, or the GitHub form. **Open folder** shows the two files it is made of:
    - `report.md`: the model, BIOS and EC firmware version, and every value the firmware's `SCM0` interface reports.
      Battery blocks are left out because they can contain serial numbers.
    - `dsdt.aml`: the laptop's ACPI DSDT table. It maps each `SCM0` value to an EC register.
-3. Open a **Support my laptop** issue, paste `report.md` and attach `dsdt.aml`.
+3. If you saved it by hand: open a **Support my laptop** issue, paste `report.md` and attach `dsdt.aml`.
 4. If you can, also write down what MSI Center's modes change. Switch each mode in MSI Center with Wyvern Center's Monitor
    open, or run `tools/MsiProbe watch` (see below) while you switch.
 

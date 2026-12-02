@@ -100,12 +100,80 @@ public sealed class VerifySession
 
     public (bool Ok, string Note) SetFanMode(int value) => TestWrite("fanMode", value);
 
+    // ---- Fan-scale measurement --------------------------------------------------------------
+
+    /// <summary>The fan's real top speed comes from Cooler Boost (else from a flat curve at the checked profile's maximum).</summary>
+    public bool ScaleReferenceIsBoost => _ec.IsTestable("coolerBoost") && _ec.IsReadable("coolerBoost");
+
+    /// <summary>The byte that turns custom curves on: the one the fan-curve check just confirmed, else the profile's own.</summary>
+    private int? CustomFanMode(int? confirmed) =>
+        confirmed ?? (_ec.IsAvailable("fanMode") && _ec.Profile!.Settings["fanMode"].Values is { } v && v.TryGetValue("advanced", out var a) ? a : null);
+
+    /// <summary>The measurement has what it needs: the byte that switches custom curves on.</summary>
+    public bool ScaleCanRun(int? confirmedFanMode) => CustomFanMode(confirmedFanMode) is not null;
+
+    /// <summary>Step 1: the fans at their real top speed.</summary>
+    public (bool Ok, string Note) ApplyScaleReference(int? confirmedFanMode)
+    {
+        if (ScaleReferenceIsBoost) return TestWrite("coolerBoost", 1);
+        if (CustomFanMode(confirmedFanMode) is not int mode) return (false, "the custom fan mode isn't known");
+        var flat = FlatCurves(_ec.Profile!.Curve.MaxSpeed);
+        if (!flat.Ok) return flat;
+        var set = SetFanMode(mode);
+        return (set.Ok, flat.Note + "; " + set.Note);
+    }
+
+    /// <summary>Step 2: Cooler Boost off again, both curves flat at <paramref name="value"/>, custom curves on.</summary>
+    public (bool Ok, string Note) ApplyScaleFlat(int? confirmedFanMode, int value)
+    {
+        if (CustomFanMode(confirmedFanMode) is not int mode) return (false, "the custom fan mode isn't known");
+        var notes = new List<string>();
+        if (ScaleReferenceIsBoost)
+        {
+            // Written off, not "put back": if Cooler Boost was already on before this step, putting it back would
+            // leave it on and the second reading would just repeat the first. (The value from before the step is
+            // still remembered and goes back at the end.)
+            var off = TestWrite("coolerBoost", 0);
+            if (!off.Ok) return off;
+            notes.Add("Cooler Boost off");
+        }
+        var flat = FlatCurves(value);
+        notes.Add(flat.Note);
+        if (!flat.Ok) return (false, string.Join("; ", notes));
+        var set = SetFanMode(mode);
+        notes.Add(set.Note);
+        return (set.Ok, string.Join("; ", notes));
+    }
+
+    /// <summary>
+    /// Every point of both curves to one value. Points going up are written hottest first, points coming down coolest
+    /// first, so the curve never falls with temperature in between.
+    /// </summary>
+    private (bool Ok, string Note) FlatCurves(int value)
+    {
+        foreach (var side in new[] { "cpu", "gpu" })
+        {
+            int[] points;
+            try { points = Enumerable.Range(0, VerifyPlan.CurvePointCount).Select(i => _ec.Get($"{side}CurveSpeed{i}")).ToArray(); }
+            catch (Exception ex) { return (false, $"{side} curve: couldn't read it ({ex.Message})"); }
+            var order = Enumerable.Range(0, points.Length).Where(i => points[i] < value).Reverse()
+                .Concat(Enumerable.Range(0, points.Length).Where(i => points[i] > value));
+            foreach (var i in order)
+            {
+                var r = TestWrite($"{side}CurveSpeed{i}", value);
+                if (!r.Ok) return (false, r.Note);
+            }
+        }
+        return (true, $"both curves flat at {value}");
+    }
+
     public (bool Ok, string Note) PutFanModeBack() => RevertSetting("fanMode");
 
     /// <summary>Fan mode first (then the raised curve is no longer followed), then every curve point.</summary>
     public (bool Ok, string Note) PutFansBack()
     {
-        var results = new[] { RevertSetting("fanMode") }.Concat(VerifyPlan.CurvePoints.Select(RevertSetting)).ToList();
+        // Cooler Boost off, then the fan mode (once it's back a test curve is no longer followed), then the points.
+        var results = new[] { RevertSetting("coolerBoost"), RevertSetting("fanMode") }.Concat(VerifyPlan.CurvePoints.Select(RevertSetting)).ToList();
         var failed = results.Where(r => !r.Ok).ToList();
         return (failed.Count == 0, failed.Count == 0 ? "fans put back" : string.Join("; ", failed.Select(f => f.Note)));
     }

@@ -38,6 +38,33 @@ public static class ProfileCatalog
         return new ModelMatch(GenericFor(iface), ModelSupport.Generic);
     }
 
+    /// <summary>
+    /// The generic WMI v2 profile with custom fan curves switched on, for a laptop that measured its own fan-mode
+    /// value and speed scale ("Verify my laptop"). Anything else comes back unchanged.
+    /// </summary>
+    /// <param name="fanMode">0x4D or 0x8D: the byte that made this laptop's fans follow a custom curve.</param>
+    /// <param name="scale">100 or 150: the curve value that is full speed on this laptop.</param>
+    public static ModelProfile WithFanCalibration(ModelProfile profile, int fanMode, int scale)
+    {
+        if (!profile.Generic || profile.Interface != FirmwareInterface.Wmi2) return profile;
+        if (fanMode is not (0x4D or 0x8D) || scale is not (100 or 150)) return profile;
+        if (!profile.Settings.TryGetValue("fanMode", out var mode) || mode.Values is null) return profile;
+        var settings = profile.Settings.ToDictionary(kv => kv.Key, kv => kv.Value);
+        settings["fanMode"] = mode with
+        {
+            Values = new Dictionary<string, int>
+            {
+                ["auto"] = mode.Values["auto"], ["silent"] = mode.Values["silent"], ["advanced"] = fanMode,
+            },
+            Verified = true, ReadOnly = false,
+        };
+        foreach (var s in profile.Settings.Values.Where(s => s.Name.Contains("CurveSpeed") && s.Block is { Writable: true }))
+            settings[s.Name] = s with { Max = scale, Verified = true, ReadOnly = false };
+        // The same floor as checked models: the hottest point at two thirds of full speed or more.
+        var rules = profile.Curve with { MaxSpeed = scale, FloorSpeed = scale == 100 ? 67 : 100 };
+        return profile with { Name = profile.Name + ", fans measured", Settings = settings, Curve = rules };
+    }
+
     private static string? Board(string version)
     {
         var dot = version.IndexOf('.');

@@ -18,7 +18,11 @@ public static class SecureStorage
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "M-Helper"),
     };
 
-    public static readonly string DataDir = Path.Combine(InstallDir, "data");
+    public static readonly string DataDir =
+#if DEBUG
+        Demo.On ? Demo.DataDir :
+#endif
+        Path.Combine(InstallDir, "data");
 
     /// <summary>True once <see cref="PrepareDataDir"/> succeeded; nothing may be read from or written to DataDir otherwise.</summary>
     public static bool Ready { get; private set; }
@@ -40,6 +44,14 @@ public static class SecureStorage
     {
         try
         {
+#if DEBUG
+            if (Demo.On)
+            {
+                Directory.CreateDirectory(DataDir); // a temp folder: no migration, nothing shared with the real copy
+                Ready = true;
+                return null;
+            }
+#endif
             // One rename keeps the snapshot of original values (what Restore puts back) in one place, never two.
             foreach (var legacy in LegacyInstallDirs)
                 if (WyvernCenter.Core.Safety.DataFolderMigration.Run(Path.Combine(legacy, "data"), DataDir) == WyvernCenter.Core.Safety.DataFolderMigration.Result.Blocked)

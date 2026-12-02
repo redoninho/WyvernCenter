@@ -214,22 +214,19 @@ public sealed class SettingsForm : Form
             ? "A few minutes of guided checks: Wyvern shows what it reads, you press a few keys, and it tries each setting briefly (always putting it back). Your answers go into the support report."
             : "Needs Wyvern Center running as administrator on an MSI laptop."));
         btnVerify.Click += (_, _) => app.ShowVerify();
-        var btnReport = L.Add(new RButton { Text = "Create support report…", BorderColor = Theme.Accent }, 30);
-        L.Tips.SetToolTip(btnReport, TextWrap.Lines("Saves this laptop's firmware details and opens the folder, to attach to a \"Support my laptop\" request."));
-        lblReport = L.Text("", Theme.ForeDim, 8.25f, 34);
+        var btnReport = L.Add(new RButton { Text = "Send support report…", BorderColor = Theme.Accent }, 30);
+        L.Tips.SetToolTip(btnReport, TextWrap.Lines($"Creates this laptop's support report (model, firmware version, firmware readings; no personal data) and shows every " +
+            $"way to send it: your email app, any webmail, GitHub, or just the files. It goes to {WyvernCenter.Core.Verify.VerifyPlan.ReportEmail}. Nothing is sent by Wyvern itself."));
+        lblReport = L.Text($"Goes to {WyvernCenter.Core.Verify.VerifyPlan.ReportEmail}. {ReportDialog.ReplyPromise}", Theme.ForeDim, 8.25f, 34);
         lblReport.UseMnemonic = false;
-        btnReport.Click += (_, _) =>
+        var reportHint = lblReport.Text;
+        btnReport.Click += (_, _) => ReportDialog.Show(app, this, (text, failed) =>
         {
-            btnReport.Enabled = false;
-            lblReport.Text = "Reading the firmware…";
-            app.CreateSupportReport((folder, error) =>
-            {
-                if (IsDisposed) return;
-                btnReport.Enabled = true;
-                lblReport.ForeColor = error is null ? Theme.ForeDim : Theme.Warn;
-                lblReport.Text = error is null ? $"Saved: {folder}" : "Couldn't create the report: " + error;
-            });
-        };
+            if (IsDisposed) return;
+            btnReport.Enabled = text is null || failed;
+            lblReport.ForeColor = failed ? Theme.Warn : Theme.ForeDim;
+            lblReport.Text = text ?? reportHint;
+        });
         L.Space(8);
 
         ClientSize = new Size(L.Width, L.Y);

@@ -10,6 +10,8 @@ internal static class Program
     // instance (and its thermal failsafe) exit, and there is no "run anyway" path that could start a second writer.
     // The named event below is only used to bring up the existing window.
     private const string Id = @"Global\WyvernCenter-3b9d4e71";
+    /// <summary>Passed to the copy Wyvern starts when it restarts itself (it waits for the old one to finish quitting).</summary>
+    public const string RestartedArg = "--restarted";
     private static readonly SecurityIdentifier Admins = new(WellKnownSidType.BuiltinAdministratorsSid, null);
     private static readonly SecurityIdentifier System = new(WellKnownSidType.LocalSystemSid, null);
 
@@ -17,11 +19,25 @@ internal static class Program
     private static void Main(string[] args)
     {
         SecureStorage.PrepareDataDir();
+#if DEBUG
+        if (Demo.On)
+        {
+            // A simulated laptop next to the real copy: no instance lock, no show signal.
+            ApplicationConfiguration.Initialize();
+            var demo = new AppController(startHidden: true);
+            if (args.FirstOrDefault(a => a.StartsWith("--shots=", StringComparison.Ordinal)) is { } shots)
+                demo.Post(() => Demo.RunShots(demo, shots["--shots=".Length..], args.Contains("--after-set-up")));
+            else demo.Post(demo.ShowMain);
+            Application.Run(demo);
+            return;
+        }
+#endif
         var afterUpdate = args.Contains("--after-update");
+        var waitForOld = afterUpdate || args.Contains(RestartedArg);
         var heldLock = AcquireInstanceLock(out var firstInstance);
-        // Started by an update: the old copy is still quitting (putting fans back, finishing writes). Wait for its lock
-        // rather than handing over to it.
-        for (var i = 0; afterUpdate && !firstInstance && i < 120; i++)
+        // Started by an update or a restart: the old copy is still quitting (putting fans back, finishing writes). Wait
+        // for its lock rather than handing over to it.
+        for (var i = 0; waitForOld && !firstInstance && i < 120; i++)
         {
             heldLock?.Dispose();
             Thread.Sleep(500);

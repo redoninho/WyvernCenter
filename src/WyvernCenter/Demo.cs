@@ -1,0 +1,208 @@
+#if DEBUG
+using System.Diagnostics;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.Text;
+using WyvernCenter.Core.Verify;
+using WyvernCenter.Core.Wmi2;
+using WyvernCenter.UI;
+
+namespace WyvernCenter;
+
+/// <summary>
+/// Debug builds only (none of this is compiled into a release). With WYVERN_DEMO=1 the app runs against a simulated
+/// newer MSI laptop that has no profile, keeps its data in a temp folder, takes no instance lock, shows no tray icon and
+/// registers no hotkeys, so it can run next to the real, elevated copy. "--shots=dir" then walks the real windows
+/// through set-up, invisibly and without taking focus, and saves pictures of them.
+/// </summary>
+internal static class Demo
+{
+    public static readonly bool On = Environment.GetEnvironmentVariable("WYVERN_DEMO") == "1";
+    public static readonly string DataDir = Path.Combine(Path.GetTempPath(), "WyvernCenterDemo", "data");
+
+    [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hWnd, int index);
+    [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr hWnd, int index, int value);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int cmd);
+
+    /// <summary>Shows a window fully transparent, off the taskbar and without activating it: nothing appears on screen.</summary>
+    public static void ShowUnseen(Form f)
+    {
+        f.ShowInTaskbar = false;
+        f.Opacity = 0;
+        const int exStyle = -20, noActivate = 0x08000000, toolWindow = 0x80, showNoActivate = 4;
+        SetWindowLong(f.Handle, exStyle, GetWindowLong(f.Handle, exStyle) | noActivate | toolWindow);
+        ShowWindow(f.Handle, showNoActivate);
+    }
+
+    /// <summary>The window's client area, drawn by the window itself (no screen capture).</summary>
+    public static void Save(Form f, string dir, string name)
+    {
+        using var whole = new Bitmap(f.Width, f.Height);
+        f.DrawToBitmap(whole, new Rectangle(Point.Empty, f.Size));
+        var origin = f.PointToScreen(Point.Empty);
+        var client = new Rectangle(origin.X - f.Left, origin.Y - f.Top, f.ClientSize.Width, f.ClientSize.Height);
+        using var shot = whole.Clone(client, PixelFormat.Format32bppArgb);
+        Directory.CreateDirectory(dir);
+        shot.Save(Path.Combine(dir, name + ".png"), ImageFormat.Png);
+    }
+
+    /// <summary>One scripted step: when <paramref name="Ready"/> holds, <paramref name="Act"/> runs once.</summary>
+    private sealed record Step(string Name, Func<bool> Ready, Action Act);
+
+    public static void RunShots(AppController app, string dir, bool afterSetUp)
+    {
+        var steps = new Queue<Step>();
+        var main = new MainForm(app);
+        VerifyForm? v = null;
+        ProfilesForm? profiles = null;
+        DateTime? hold = null;
+        bool Held(double seconds)
+        {
+            hold ??= DateTime.Now;
+            return (DateTime.Now - hold.Value).TotalSeconds >= seconds;
+        }
+        void Add(string name, Func<bool> ready, Action act) => steps.Enqueue(new Step(name, ready, act));
+        void Title(string title, Action act, string? primary = null) =>
+            Add(title, () => v!.DemoTitle == title && (primary is null || v.DemoPrimary == primary), act);
+
+        if (afterSetUp)
+        {
+            Add("main", () => true, () => ShowUnseen(main));
+            Add("main shot", () => Held(2.5), () => Save(main, dir, "9-main-window-after-set-up"));
+            Add("profiles", () => true, () => { profiles = new ProfilesForm(app); ShowUnseen(profiles); });
+            Add("profiles shot", () => Held(2.5), () => Save(profiles!, dir, "10-fan-curves-with-rpm"));
+        }
+        else
+        {
+            Add("main", () => true, () => ShowUnseen(main));
+            Add("main shot", () => Held(2.5), () => Save(main, dir, "1-main-window-not-set-up"));
+            Add("wizard", () => true, () => { v = new VerifyForm(app); ShowUnseen(v); });
+            Add("intro shot", () => Held(1), () => { Save(v!, dir, "2-wizard-start"); v!.DemoClickPrimary(); });
+            Add("readings", () => v!.DemoTitle == "Temperatures and fans" && v.DemoLive != "", () => { Save(v!, dir, "3-readings"); v!.DemoAnswer(StepAnswer.Yes); });
+            Title("Keyboard light key", () => v!.DemoAnswer(StepAnswer.Skipped));
+            Title("Cooler Boost button", () => v!.DemoAnswer(StepAnswer.Skipped));
+            Title("Short tests", () => v!.DemoClickPrimary());
+            Title("Keyboard light (test)", () => v!.DemoAnswer(StepAnswer.Skipped));
+            Title("MSI level (measured)", () => v!.DemoAnswer(StepAnswer.Skipped));
+            Title("Custom fan curves (measured)", () => v!.DemoClickPrimary(), "Run it");
+            Title("Custom fan curves (measured)", () => { Save(v!, dir, "4-fan-curve-check-result"); v!.DemoClickPrimary(); }, "Next");
+            Title("Fan speed scale (measured)", () => { Save(v!, dir, "5-fan-scale-step"); v!.DemoClickPrimary(); }, "Run it");
+            Add("scale running", () => v!.DemoLive.StartsWith("Full speed (", StringComparison.Ordinal) && Held(4), () => Save(v!, dir, "6-fan-scale-running"));
+            Title("Fan speed scale (measured)", () => { Save(v!, dir, "7-fan-scale-result"); v!.DemoClickPrimary(); }, "Next");
+            Title("Cooler Boost (test)", () => v!.DemoAnswer(StepAnswer.Skipped));
+            Title("Battery charge limit (test)", () => v!.DemoAnswer(StepAnswer.Skipped));
+            Form? send = null;
+            Title("This laptop is ready", () =>
+            {
+                Save(v!, dir, "8-ready");
+                // The send window, as "Send report…" opens it (shown here without the clipboard or a real report folder).
+                send = ReportDialog.Create(app, Demo.DataDir, "## Wyvern Center support report\n");
+                ShowUnseen(send);
+            });
+            Add("send window", () => Held(1), () =>
+            {
+                Save(send!, dir, "8b-send-report-window");
+                // What "Turn on control" does, without the restart: the second run shows the laptop afterwards.
+                app.Settings.ExperimentalFirmware = app.FirmwareId;
+                app.Settings.Save();
+            });
+        }
+
+        var started = DateTime.Now;
+        var stepStarted = DateTime.Now;
+        var timer = new System.Windows.Forms.Timer { Interval = 150 };
+        void Finish(string? problem)
+        {
+            timer.Stop();
+            if (problem is not null) File.WriteAllText(Path.Combine(dir, afterSetUp ? "problem-2.txt" : "problem.txt"), problem);
+            Environment.Exit(problem is null ? 0 : 1);
+        }
+        timer.Tick += (_, _) =>
+        {
+            try
+            {
+                if (steps.Count == 0) { Finish(null); return; }
+                var step = steps.Peek();
+                if ((DateTime.Now - stepStarted).TotalSeconds > 90)
+                {
+                    Finish($"stuck at '{step.Name}' after {(DateTime.Now - started).TotalSeconds:F0} s; wizard shows title '{v?.DemoTitle}', " +
+                           $"live '{v?.DemoLive}', primary '{v?.DemoPrimary}'");
+                    return;
+                }
+                if (!step.Ready()) return;
+                steps.Dequeue();
+                hold = null;
+                stepStarted = DateTime.Now;
+                step.Act();
+            }
+            catch (Exception ex) { Finish(ex.ToString()); }
+        };
+        Directory.CreateDirectory(dir);
+        timer.Start();
+    }
+}
+
+/// <summary>
+/// A pretend 12th-gen MSI laptop for <see cref="Demo"/>: EC RAM, fan curve blocks and a fan that spins up and down.
+/// Custom curves follow fan mode 0x4D (not 0x8D), speeds count to 100, Cooler Boost is a little faster than 100.
+/// </summary>
+internal sealed class DemoWmi2 : IWmi2Transport
+{
+    private const string Firmware = "17L5IMS1.105" + "09122024" + "10:11:12";
+    private readonly byte[] _ram = new byte[256];
+    private readonly byte[][] _fan =
+    {
+        Array.Empty<byte>(),
+        new byte[] { 0x28, 0, 40, 50, 60, 70, 80, 85 },
+        new byte[] { 0x00, 0, 40, 50, 60, 70, 80, 85 },
+    };
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly Random _noise = new(7);
+    private double _rpm = 2400, _last;
+
+    public DemoWmi2()
+    {
+        _ram[0x68] = 47;    // CPU temperature
+        _ram[0x71] = 40;    // fan duty
+        _ram[0x98] = 0x06;  // Cooler Boost off
+        _ram[0xD2] = 0xC1;  // MSI level: normal
+        _ram[0xD3] = 0x83;  // keyboard light 3
+        _ram[0xD4] = 0x0D;  // fans: auto
+        _ram[0xD7] = 0x80;  // charge limit never set
+        Encoding.ASCII.GetBytes(Firmware).CopyTo(_ram, 0xA0);
+    }
+
+    private int Rpm()
+    {
+        var target = (_ram[0x98] & 0x80) != 0 ? 6233 : _ram[0xD4] == 0x4D ? _fan[1][1] * 60.0 : 2400;
+        var now = _clock.Elapsed.TotalSeconds;
+        _rpm += (target - _rpm) * (1 - Math.Exp(-(now - _last) / 1.4));
+        _last = now;
+        return (int)Math.Max(0, _rpm + _noise.Next(-12, 13));
+    }
+
+    public byte[] Call(Wmi2Method method, byte[] input)
+    {
+        lock (_ram)
+        {
+            var output = new byte[32];
+            output[0] = 1;
+            switch (method)
+            {
+                case Wmi2Method.GetWmi: output[1] = 2; output[2] = 8; break;
+                case Wmi2Method.GetEc: output[1] = 0x81; Encoding.ASCII.GetBytes(Firmware).CopyTo(output, 2); break;
+                case Wmi2Method.GetData: output[1] = _ram[input[0]]; break;
+                case Wmi2Method.SetData: _ram[input[0]] = input[1]; break;
+                case Wmi2Method.GetFan when input[0] == 0:
+                    var raw = 480000 / Math.Max(1, Rpm());
+                    output[1] = (byte)(raw >> 8);
+                    output[2] = (byte)raw;
+                    break;
+                case Wmi2Method.GetFan when input[0] is 1 or 2: _fan[input[0]].CopyTo(output, 1); break;
+                case Wmi2Method.SetFan when input[0] is 1 or 2: Array.Copy(input, 1, _fan[input[0]], 0, Wmi2Ec.FanBlockLength); break;
+            }
+            return output;
+        }
+    }
+}
+#endif

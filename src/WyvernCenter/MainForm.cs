@@ -59,6 +59,18 @@ public sealed class MainForm : Form
 
         var L = new UiLayout(this, 520);
         L.Space(12);
+        if (app.NeedsSetUp)
+        {
+            // Without a profile nothing below can be changed: the first thing in the window says so, and fixes it.
+            var (_, setUpTitle) = L.Notice(Glyphs.Shield, "Set-up needed", Theme.Warn, 24);
+            setUpTitle.Font = Theme.UiFont(11f, FontStyle.Bold);
+            var why = L.Text("Wyvern Center hasn't been checked on this exact laptop yet, so for now it only shows readings. " +
+                             "A short guided set-up checks what works here and switches control on.", Theme.ForeMain, 9f, 40);
+            why.UseMnemonic = false;
+            var setUp = L.Add(new RButton { Text = "Set up this laptop  ·  a few minutes", BorderColor = Theme.Accent, Activated = true }, 40);
+            setUp.Click += (_, _) => app.ShowVerify();
+            L.Space(6);
+        }
 
         // ---- Profiles: one tile per profile, then Edit profiles ------------------------------------------
         (lblProfile, lblProfileRight) = L.Header(Glyphs.Gear, "Profile");
@@ -105,6 +117,8 @@ public sealed class MainForm : Form
         lblCardCpu = L.Text("", Theme.ForeMain, 9f, 19);
         lblCardCpu.UseMnemonic = false;
         lblCardCpu.AutoEllipsis = true;
+        // On a laptop without a profile this line is the way in to setting it up.
+        lblCardCpu.Click += (_, _) => { if (app.NeedsSetUp) app.ShowVerify(); };
         L.Space(4);
 
         // ---- Cooling ---------------------------------------------------------------------------------
@@ -323,7 +337,14 @@ public sealed class MainForm : Form
 
         var active = app.ActiveProfile;
         lblProfile.Text = active is null ? "Profile: pick one" : $"Profile: {active.Name}";
-        if (ec.ReadOnlyMode)
+        lblCardCpu.Cursor = app.NeedsSetUp ? Cursors.Hand : Cursors.Default;
+        lblCardCpu.ForeColor = app.NeedsSetUp ? Theme.Accent : Theme.ForeMain;
+        if (lblCardCpu.Font.Bold != app.NeedsSetUp) lblCardCpu.Font = Theme.UiFont(9f, app.NeedsSetUp ? FontStyle.Bold : FontStyle.Regular);
+        if (app.NeedsSetUp)
+        {
+            lblCardCpu.Text = "Locked until this laptop is set up (button at the top) ›";
+        }
+        else if (ec.ReadOnlyMode)
         {
             lblCardCpu.Text = "Read-only: " + (!app.IsAdmin ? "run as administrator to change settings."
                 : !SecureStorage.Ready ? "the data folder isn't available (see the status line)." : app.Support switch
@@ -371,7 +392,7 @@ public sealed class MainForm : Form
         var wmi2 = app.Interface == FirmwareInterface.Wmi2;
         lblBattery.Text = charge is int c ? $"Battery Charge Limit: {c}%" : "Battery Charge Limit";
         ShowChargeNotice(!chargeOn);
-        lblChargeOff.Text = wmi2 ? (ec.ReadOnlyMode ? "Read-only (see Settings → This laptop)" : "Not available on this model")
+        lblChargeOff.Text = wmi2 ? (app.NeedsSetUp ? "Set up this laptop first (above)" : ec.ReadOnlyMode ? "Read-only (see Settings → This laptop)" : "Not available on this model")
             : !app.MsiServiceSwitchShown ? "Not available"
             : !app.MsiServiceInstalled ? "Needs MSI's Dragon Center service (hover)"
             : "Off: turn on in Settings → This laptop (hover)";

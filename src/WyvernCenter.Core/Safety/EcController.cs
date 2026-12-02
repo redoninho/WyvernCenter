@@ -115,10 +115,22 @@ public sealed class EcController
         _log.Append("verify: test session ended");
     }
 
+    /// <summary>
+    /// The wizard may change this setting: the profile marks it testable, or it is a fan setting this laptop can
+    /// already change normally (so the fan-scale measurement also runs on checked models).
+    /// </summary>
+    public bool IsTestable(string name) =>
+        _profile is not null && _profile.Settings.TryGetValue(name, out var s) && IsTestable(s);
+
+    private bool IsTestable(SettingDef s) =>
+        s.Testable || (IsFanSetting(s.Name) && !ReadOnlyMode && !s.ReadOnly && s.Verified);
+
+    private static bool IsFanSetting(string name) => name is "fanMode" or "coolerBoost" || name.Contains("CurveSpeed");
+
     /// <summary>Whether the wizard can change this setting now.</summary>
     public bool CanTest(string name)
     {
-        if (!_testing || _profile is null || !_profile.Settings.TryGetValue(name, out var s) || !s.Testable) return false;
+        if (!_testing || _profile is null || !_profile.Settings.TryGetValue(name, out var s) || !IsTestable(s)) return false;
         lock (_stateLock)
             if (_failed.Contains(name)) return false;
         return _access.IsAvailable(s);
@@ -137,7 +149,7 @@ public sealed class EcController
         if (test)
         {
             if (!_testing) return Reject(name, "no test session");
-            if (_profile is null || !_profile.Settings.TryGetValue(name, out var t) || !t.Testable) return Reject(name, "not testable");
+            if (_profile is null || !_profile.Settings.TryGetValue(name, out var t) || !IsTestable(t)) return Reject(name, "not testable");
         }
         else if (ReadOnlyMode) return Reject(name, "read-only mode");
         if (!_profile!.Settings.TryGetValue(name, out var s)) return Reject(name, "unknown setting");

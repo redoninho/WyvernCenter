@@ -36,6 +36,10 @@ public sealed class CurveEditor : Control
     public (int Temp, int Fan)? Live { get => live; set { live = value; Invalidate(); } }
     private (int Temp, int Fan)? live;
 
+    /// <summary>The fan's measured top speed ("Verify my laptop"). When known, the right edge shows RPM for the grid lines.</summary>
+    public int? MaxRpm { get => maxRpm; set { maxRpm = value; Invalidate(); } }
+    private int? maxRpm;
+
     public CurveEditor()
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
@@ -61,7 +65,7 @@ public sealed class CurveEditor : Control
         get
         {
             var px = Theme.Px(this);
-            int l = (int)(44 * px), t = (int)(26 * px), r = (int)(24 * px), b = (int)(26 * px);
+            int l = (int)(44 * px), t = (int)(26 * px), r = (int)((maxRpm is null ? 24 : 46) * px), b = (int)(26 * px);
             return new Rectangle(l, t, Width - l - r, Height - t - b);
         }
     }
@@ -93,7 +97,9 @@ public sealed class CurveEditor : Control
             var y = p.Bottom - p.Height * (pct / 100f);
             g.DrawLine(grid, p.Left, y, p.Right, y);
             g.DrawString($"{pct}%", small, dim, 4 * px, y - 8 * px);
+            if (maxRpm is int top && pct > 0) g.DrawString($"{Math.Round(top * pct / 100.0 / 100) * 100:F0}", small, dim, p.Right + 5 * px, y - 8 * px);
         }
+        if (maxRpm is not null) g.DrawString("RPM", small, dim, p.Right + 5 * px, p.Bottom - 8 * px);
         for (var t = 0; t <= MaxTemp; t += 20)
         {
             var x = p.Left + p.Width * (t / (float)MaxTemp);

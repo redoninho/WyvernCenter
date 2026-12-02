@@ -61,8 +61,15 @@ It lives in the tray, uses about 20 MB of RAM in the background, and installs no
 - **Max Cooling:** all fans to full speed, like MSI's Cooler Boost, done through the firmware fan curves. Turning it
   off puts your fans back.
 - **Other controls:** keyboard backlight and screen refresh rate (automatic on charger and battery).
-- **Verify my laptop** (Settings → This laptop): a guided check for testers. Wyvern shows what it reads, you press a
-  few keys, then it tries each setting for a few seconds and puts it back. The answers go into the support report.
+- **Set up this laptop / Verify my laptop** (the main window on a laptop without a profile, or Settings → This laptop):
+  a guided check. Wyvern shows what it reads, you press a few keys, then it tries each setting for a few seconds and
+  puts it back. On newer laptops it also measures the two things fan curves depend on (which setting switches custom
+  curves on, and whether the laptop counts fan speed to 100 or 150) by watching the fan's RPM. When it finishes, a
+  laptop without a profile can switch control on with its own measured values.
+- **Support report** (the wizard's last page, or Settings → This laptop → Send support report): the model, firmware
+  version and firmware readings; no serial numbers or personal data. Wyvern Center sends nothing itself. The window
+  opens a new email to info@noptic.net in Gmail, Outlook.com or your email app (the report is already copied: paste
+  and send), or gives you the address, the text and the two files to send by hand, or the GitHub form.
 - **Restore:** every original value is saved before Wyvern Center first changes it, and *Restore original settings* puts
   them all back.
 
