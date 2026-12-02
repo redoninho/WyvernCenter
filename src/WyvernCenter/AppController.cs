@@ -21,7 +21,7 @@ public readonly record struct Sensors(int? CpuTemp, int? CpuFan, int? GpuTemp, i
 /// </summary>
 public sealed class AppController : ApplicationContext
 {
-    public const string Version = "0.5.5";
+    public const string Version = "0.5.6";
 
     public AppSettings Settings { get; }
     public EcController Ec { get; }
@@ -144,15 +144,13 @@ public sealed class AppController : ApplicationContext
         }
         else Status = IsAdmin ? "MSI firmware interface not found" + (notFound is null ? "." : ": " + notFound) : "Run as administrator to control the laptop.";
         scmTransport = scm;
-        // Changes on an unconfirmed model only after the user allowed them for this exact firmware. WMI v2 laptops are
-        // read-only in this version whatever the setting says.
-        ExperimentalOn = Interface == FirmwareInterface.Scm && Support is ModelSupport.SameBoard or ModelSupport.Generic && FirmwareId != ""
+        // Changes on an unconfirmed model only after the user allowed them for this exact firmware.
+        ExperimentalOn = Support is ModelSupport.SameBoard or ModelSupport.Generic && FirmwareId != ""
             && Settings.ExperimentalFirmware == FirmwareId;
         if (storageWarning is not null) Status = storageWarning;
         if (Status == "")
             Status = Support switch
             {
-                _ when Interface == FirmwareInterface.Wmi2 => "Newer MSI laptop (WMI v2): readings only in this version (beta).",
                 ModelSupport.SameBoard when ExperimentalOn => $"Experimental: firmware {FirmwareId} isn't confirmed yet; changes are allowed.",
                 ModelSupport.Generic when ExperimentalOn => "Experimental: generic MSI support; changes are allowed (no fan curves).",
                 ModelSupport.SameBoard => $"Firmware {FirmwareId} isn't confirmed yet: monitoring only (Settings → This laptop).",
@@ -173,8 +171,10 @@ public sealed class AppController : ApplicationContext
             bridge = new WyvernCenter.Core.Bridge.MsiServiceBridge(log.Append,
                 SecureStorage.Ready ? Path.Combine(AppSettings.Dir, "msi-service-revert.txt") : null) { Enabled = Settings.UseMsiService };
         Ec = new EcController(profile, new EcAccess(scm, wmi2, bridge), new SnapshotStore(Path.Combine(AppSettings.Dir, "snapshot.json")), log,
-            canWrite: IsAdmin && SecureStorage.Ready && Interface == FirmwareInterface.Scm && (Support == ModelSupport.Supported || ExperimentalOn),
+            canWrite: IsAdmin && SecureStorage.Ready && (Support == ModelSupport.Supported || ExperimentalOn),
             canTest: IsAdmin && SecureStorage.Ready);
+        // WMI v2 writes are on only where the controller may write at all (and inside the wizard's test session).
+        if (wmi2 is not null) wmi2.WritesEnabled = !Ec.ReadOnlyMode;
         if (Settings.Profiles is null && (Settings.Mode ?? Settings.ModeOnAc ?? Settings.ModeOnBattery) is not null)
         {
             var (active, onAc, onBattery) = ProfileStore.Migrate(Settings.Mode, Settings.ModeOnAc, Settings.ModeOnBattery);
@@ -184,7 +184,8 @@ public sealed class AppController : ApplicationContext
         }
         Settings.Mode = Settings.ModeOnAc = Settings.ModeOnBattery = null;
         Presets.Hardware = DetectHardware();
-        Store = new ProfileStore(Settings.Profiles, Settings.ActiveProfile, Settings.ProfileOnAc, Settings.ProfileOnBattery, profile?.Curve);
+        Store = new ProfileStore(Settings.Profiles, Settings.ActiveProfile, Settings.ProfileOnAc, Settings.ProfileOnBattery,
+            profile is null ? null : FanPercent.AppRules(profile.Curve));
         applier = new ProfileApplier(Ec, cpu, overlay);
         SaveProfiles();
         failsafeCooling = new FailsafeCooling(Ec);
@@ -503,7 +504,7 @@ public sealed class AppController : ApplicationContext
     /// <summary>Last value read on the hardware thread (null = unknown/unavailable).</summary>
     public int? Cached(string name) =>
         // The charge limit shows the user's limit, not the EC's (Wyvern raises it briefly to top the battery up).
-        name == "chargeLimit" && Settings.UseMsiService && Settings.ChargeLimit is int limit && cache.TryGetValue(name, out var c) && c is not null
+        name == "chargeLimit" && ChargeRouteOn && Settings.ChargeLimit is int limit && cache.TryGetValue(name, out var c) && c is not null
             ? limit
             : cache.TryGetValue(name, out var v) ? v : null;
 
@@ -511,9 +512,16 @@ public sealed class AppController : ApplicationContext
     private readonly ChargeTopUp chargeTopUp = new();
     private readonly System.Windows.Forms.Timer chargeTimer = new() { Interval = 30000 };
 
+    /// <summary>
+    /// The charge limit is Wyvern's to manage: set straight in the firmware (WMI v2 laptops), or through MSI's service
+    /// once the user switched that on.
+    /// </summary>
+    private bool ChargeRouteOn => Ec.Profile?.Settings.GetValueOrDefault("chargeLimit") is { } s
+        && (s.Route != Route.Bridge || Settings.UseMsiService);
+
     private void ChargeTick()
     {
-        if (!Settings.UseMsiService || Settings.ChargeLimit is not int target) return;
+        if (!ChargeRouteOn || Settings.ChargeLimit is not int target) return;
         var ps = SystemInformation.PowerStatus;
         if (ps.BatteryChargeStatus.HasFlag(BatteryChargeStatus.NoSystemBattery) || ps.BatteryLifePercent is < 0 or > 1) return;
         var battery = (int)Math.Round(ps.BatteryLifePercent * 100);
@@ -1090,7 +1098,7 @@ public sealed class AppController : ApplicationContext
     /// </summary>
     private void ReapplyChargeLimit()
     {
-        if (!Settings.UseMsiService || Settings.ChargeLimit is not int want || !Ec.IsAvailable("chargeLimit")) return;
+        if (!ChargeRouteOn || Settings.ChargeLimit is not int want || !Ec.IsAvailable("chargeLimit")) return;
         if (Ec.TryGet("chargeLimit") is not int now || now == want) return;
         var r = Ec.Set("chargeLimit", want);
         log.Append($"start-up: charge limit was {now}%, set back to {want}%: {r.Message}");
@@ -1246,7 +1254,7 @@ public sealed class AppController : ApplicationContext
             foreach (var note in verify.End().Where(n => n != "")) log.Append("verify: " + note);
             verify = null;
         }
-        if (wmi2 is not null) wmi2.WritesEnabled = false;
+        if (wmi2 is not null) wmi2.WritesEnabled = !Ec.ReadOnlyMode;
         if (results is { Count: > 0 } && SecureStorage.Ready)
         {
             try { File.WriteAllText(VerifyFile, VerifyPlan.ToMarkdown(results, FirmwareId, DateTime.Now)); }
@@ -1756,7 +1764,9 @@ public sealed class AppController : ApplicationContext
     {
         private readonly EcController _ec;
         public EcSensors(EcController ec) => _ec = ec;
-        public EcReading Read() => new(_ec.TryGet("cpuTemp"), _ec.TryGet("cpuFan"), _ec.TryGet("gpuTemp"), _ec.TryGet("gpuFan"),
+        // Fan duty on the app's 0-150 scale whatever the model counts in.
+        private int? Fan(string name) => _ec.TryGet(name) is int raw ? FanPercent.ToApp(raw, _ec.Profile?.Curve.MaxSpeed ?? FanPercent.Max) : null;
+        public EcReading Read() => new(_ec.TryGet("cpuTemp"), Fan("cpuFan"), _ec.TryGet("gpuTemp"), Fan("gpuFan"),
             FanRpm.FromTach(_ec.TryGet("cpuFanTachLo"), _ec.TryGet("cpuFanTachHi")),
             FanRpm.FromTach(_ec.TryGet("gpuFanTachLo"), _ec.TryGet("gpuFanTachHi")));
     }

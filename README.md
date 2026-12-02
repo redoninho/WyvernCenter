@@ -71,6 +71,8 @@ It lives in the tray, uses about 20 MB of RAM in the background, and installs no
 | Laptop | EC firmware | Status |
 |---|---|---|
 | MSI GF63 Thin 10SC | `16R5EMS1.102` | Supported |
+| MSI GS66 Stealth 10S | `16V1EMS1.111` | Supported (fan curves read-only) |
+| MSI Thin 15 B12UCX | `16R8IMS2.116` | Supported (first 11th-gen-and-later model; battery limit without MSI software) |
 
 Other MSI laptops start in **read-only mode**: temperatures and fans are shown, nothing is written.
 **Settings → This laptop** then offers two things:
@@ -81,6 +83,9 @@ Other MSI laptops start in **read-only mode**: temperatures and fans are shown, 
     MSI's Dragon Center service switched on) the battery limit, using MSI's standard encoding. Before each write it checks
     that the current value looks like that setting, and refuses if not. It never changes fan curves, because their scale
     differs between models.
+  - Newer laptops (11th gen and later): the generic profile covers performance level, keyboard backlight, Max Cooling
+    (the firmware's Cooler Boost) and the battery limit, all straight through the firmware. Fan mode and fan curves need
+    a profile for the model.
 
     Turning experimental mode off restores the original values first.
 - **Create support report:** saves your laptop's firmware details (`report.md` and `dsdt.aml` in
@@ -117,7 +122,7 @@ active; hover it to see which ones to set to Disabled. Wyvern Center never chang
 | What | How |
 |---|---|
 | Fans, performance mode, keyboard, sensors | The firmware's `SCM0` WMI data blocks (`MSI_System`, `MSI_CPU`, …), which map one-to-one onto EC registers. Read through MSI's `root\WMI` classes, or by firmware GUID when those aren't installed. No driver and no MSI software needed. |
-| Newer laptops (11th gen and later) | The firmware's WMI v2 interface (`MSI_ACPI`), called by GUID. Read-only for now. |
+| Newer laptops (11th gen and later) | The firmware's WMI v2 interface (`MSI_ACPI`), called by GUID. Full control on models with a profile; the basics elsewhere with the experimental option. |
 | Battery charge limit (10th gen and older) | Not exposed by the firmware, so it goes through MSI's own Dragon Center service (`MSI Foundation Service`), the way Dragon Center sets it. Opt-in (Settings → This laptop), off by default. Wyvern starts the service only for the change, stops it about 10 s later and sets it back to Disabled if it was. Wyvern remembers the limit and puts it back at start-up if the laptop lost it. MSI's firmware only starts charging again 10 % below the limit, so when you plug in a few percent under it Wyvern raises the limit briefly and puts it back once the battery gets there (also before shutdown and sleep). Note that this MSI service has known security issues (CVE-2026-37452/-37453/-37454) while it runs. |
 | Max Cooling | Wyvern's Cooler Boost: both fan curves to full speed through the firmware, put back when turned off. |
 | CPU clock and turbo | Windows power plan settings (`PROCFREQMAX`, `PERFBOOSTMODE`, …) and the Windows power mode. |

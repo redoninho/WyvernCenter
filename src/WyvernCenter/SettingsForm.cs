@@ -148,17 +148,17 @@ public sealed class SettingsForm : Form
         // ---- This laptop: support level, the experimental opt-in, and a report for adding the model ----------------
         var (_, lblSupport, _) = L.Header(Glyphs.Shield, "This laptop", app.Support switch
         {
-            _ when app.Interface == FirmwareInterface.Wmi2 =>
-                "Newer MSI laptop (WMI v2, 11th gen or later). This version reads it (temperatures, fans, modes) but changes nothing yet. " +
-                "A support report from this laptop helps turn on changes for it.",
             ModelSupport.Supported => "Supported: this exact firmware has a checked profile.",
+            ModelSupport.Generic when app.Interface == FirmwareInterface.Wmi2 =>
+                "Newer MSI laptop (11th gen or later) without its own profile yet. Readings work. Experimental changes cover the MSI " +
+                "performance level, keyboard backlight, Max Cooling (Cooler Boost) and the battery charge limit, each checked against " +
+                "its current value first; fan curves need a profile. Run \"Verify my laptop\" and send the support report to get one.",
             ModelSupport.SameBoard => "Known board, but this firmware version hasn't been checked yet. Its settings are very likely the same; changes need the experimental option below.",
             ModelSupport.Generic => "No profile for this model yet. Readings work. Experimental changes cover performance mode, fan mode and keyboard backlight (checked against the current values first), not fan curves.",
             _ => "No MSI firmware interface found: Wyvern Center can only show readings here.",
         });
         lblSupport.Text = app.Support switch
         {
-            _ when app.Interface == FirmwareInterface.Wmi2 => "Read-only beta",
             ModelSupport.Supported => "Supported",
             ModelSupport.SameBoard => "Firmware not confirmed",
             ModelSupport.Generic => "No profile yet",
@@ -166,7 +166,7 @@ public sealed class SettingsForm : Form
         };
         lblSupport.ForeColor = app.Support == ModelSupport.Supported ? Theme.ForeDim : Theme.Warn;
         L.Text($"{app.ModelName} · EC firmware {(app.FirmwareId == "" ? "unknown" : app.FirmwareId)}", Theme.ForeMain, 8.75f, 22).UseMnemonic = false;
-        if (app.Interface == FirmwareInterface.Scm && app.Support is ModelSupport.SameBoard or ModelSupport.Generic)
+        if (app.Support is ModelSupport.SameBoard or ModelSupport.Generic)
         {
             var chkExperimental = L.Add(new CheckBox
             {

@@ -1,8 +1,8 @@
 {
-  "name": "MSI laptop (WMI v2, read-only beta)",
+  "name": "MSI laptop (WMI v2, generic)",
   "generic": true,
   "interface": "wmi2",
-  "note": "Every 11th-gen+ MSI laptop. Addresses are the fixed ones MSI Center itself uses on all WMI2 models and match msi-ec layouts G2_0-G2_10. Read-only until testers confirm them (see docs/research/wmi2-msi-acpi.md).",
+  "note": "Every 11th-gen+ MSI laptop without its own profile. Addresses are the fixed ones MSI Center itself uses on all WMI2 models and match msi-ec layouts G2_0-G2_10; a Thin 15 B12UCX owner confirmed them on hardware (2026-11). With the experimental option on, performance level, keyboard backlight, Cooler Boost and the charge limit can be changed (each checked against its current value first). Fan mode and fan curves stay read-only: the custom-curve value (0x4D or 0x8D) and the speed scale (100 or 150) differ per model.",
   "firmware": [],
   "msiServices": [
     "MSI Foundation Service",
@@ -38,9 +38,8 @@
           "0xC4"
         ]
       },
-      "verified": false,
-      "readOnly": true,
-      "note": "EC 0xD2 (WMI1: 0xF2). Same codes as WMI1 laptops (MSI Center's WMI2 code and msi-ec G2 layouts).",
+      "verified": true,
+      "note": "EC 0xD2 (WMI1: 0xF2). Same codes as WMI1 laptops (MSI Center's WMI2 code and msi-ec G2 layouts). Written only if the current byte is 0xC0-0xC4.",
       "testable": true
     },
     "fanMode": {
@@ -76,9 +75,8 @@
           "0x80"
         ]
       },
-      "verified": false,
-      "readOnly": true,
-      "note": "EC 0xD3 low 2 bits (WMI1: 0xF3). Not present on every WMI2 model.",
+      "verified": true,
+      "note": "EC 0xD3 low 2 bits (WMI1: 0xF3). Not present on every WMI2 model: written only if the current byte is 0x80-0x83.",
       "testable": true
     },
     "coolerBoost": {
@@ -87,9 +85,8 @@
       "mask": "0x80",
       "min": 0,
       "max": 1,
-      "verified": false,
-      "readOnly": true,
-      "note": "EC 0x98 bit 7, same as WMI1.",
+      "verified": true,
+      "note": "EC 0x98 bit 7, same as WMI1 and on every msi-ec layout.",
       "testable": true
     },
     "chargeLimit": {
@@ -98,10 +95,15 @@
       "mask": "0x7F",
       "min": 50,
       "max": 100,
-      "verified": false,
-      "readOnly": true,
-      "note": "EC 0xD7 (WMI1: 0xEF): bit 7 kept, low 7 bits = percent (MSI uses 100/80/60).",
-      "testable": true
+      "verified": true,
+      "note": "EC 0xD7 (WMI1: 0xEF): bit 7 kept, low 7 bits = percent (MSI uses 100/80/60). Written only if bit 7 is set.",
+      "testable": true,
+      "expect": {
+        "mask": "0x80",
+        "values": [
+          "0x80"
+        ]
+      }
     },
     "cpuTemp": {
       "route": "wmi2",

@@ -196,7 +196,7 @@ public sealed class ProfilesForm : Form, IFitsHeight
         fanTools[1].Glyph = Glyphs.Bolt;
         fanTools[1].Click += (_, _) =>
         {
-            var max = Enumerable.Repeat(app.Ec.Profile?.Curve.MaxSpeed ?? FanPercent.Max, 6).ToArray();
+            var max = Enumerable.Repeat(FanPercent.Max, 6).ToArray();
             Edit(p => { p.CpuCurve = max; p.GpuCurve = (int[])max.Clone(); });
         };
         R.Space(4);

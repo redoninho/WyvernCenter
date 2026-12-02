@@ -8,11 +8,35 @@ public enum Turbo { Off, Efficient, Aggressive }
 /// <summary>MSI's firmware power level (EC shift mode): its own internal power limits.</summary>
 public enum FirmwareLevel { SuperBattery, Normal, Extreme }
 
-/// <summary>The EC reports fan speed on a 0–150 scale (150 = full speed, seen at 95 °C); the UI shows percent.</summary>
+/// <summary>
+/// Fan speeds inside the app (saved profiles, the curve editor, live readings) are on a 0–150 scale, 150 = full
+/// speed: the GF63's own EC scale. Other models count differently (the Thin 15 B12UCX uses 0–100), so values are
+/// converted where they meet the hardware, using the model profile's <see cref="CurveRules.MaxSpeed"/>.
+/// </summary>
 public static class FanPercent
 {
     public const int Max = 150;
     public static int Of(int raw) => (int)Math.Round(Math.Clamp(raw, 0, Max) * 100.0 / Max);
+
+    /// <summary>App scale → this model's EC scale.</summary>
+    public static int ToEc(int app, int modelMax) =>
+        modelMax == Max ? app : (int)Math.Round(app * (double)modelMax / Max, MidpointRounding.AwayFromZero);
+
+    /// <summary>This model's EC scale → app scale.</summary>
+    public static int ToApp(int ec, int modelMax) =>
+        modelMax == Max || modelMax <= 0 ? ec : (int)Math.Round(ec * (double)Max / modelMax, MidpointRounding.AwayFromZero);
+
+    /// <summary>
+    /// The model's curve limits on the app scale, for checking saved profiles. The floor is the lowest app value that
+    /// still reaches the model's floor once converted.
+    /// </summary>
+    public static CurveRules AppRules(CurveRules model)
+    {
+        if (model.MaxSpeed == Max) return model;
+        var floor = Enumerable.Range(0, Max + 1).First(a => ToEc(a, model.MaxSpeed) >= model.FloorSpeed);
+        var min = Enumerable.Range(0, Max + 1).First(a => ToEc(a, model.MaxSpeed) >= model.MinSpeed);
+        return model with { MinSpeed = min, MaxSpeed = Max, FloorSpeed = floor };
+    }
 }
 
 /// <summary>A complete setup: CPU clock and turbo, MSI firmware level, Windows power mode and both fan curves.</summary>

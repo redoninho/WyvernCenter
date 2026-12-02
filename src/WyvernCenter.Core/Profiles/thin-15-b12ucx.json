@@ -1,0 +1,435 @@
+{
+  "name": "MSI Thin 15 B12UCX",
+  "interface": "wmi2",
+  "note": "Checked on the owner's laptop with \"Verify my laptop\" (Wyvern Center 0.5.5, 2026-11-29): every step passed. msi-ec lists this firmware in CONF_G2_6 with the same addresses. Single fan: the GPU tachometer reads 0 RPM even in Cooler Boost.",
+  "firmware": [
+    "16R8IMS2.116"
+  ],
+  "msiServices": [
+    "MSI Foundation Service",
+    "MSI_Central_Service",
+    "MSI_Companion_Service",
+    "MSI_VoiceControl_Service",
+    "MSI Sendevsvc",
+    "MSIAPService"
+  ],
+  "curve": {
+    "minSpeed": 0,
+    "maxSpeed": 100,
+    "floorAtIndex": 5,
+    "floorSpeed": 67
+  },
+  "settings": {
+    "shiftMode": {
+      "route": "wmi2",
+      "offset": "0xD2",
+      "mask": "0xFF",
+      "values": {
+        "comfort": "0xC1",
+        "eco": "0xC2",
+        "turbo": "0xC4"
+      },
+      "expect": {
+        "mask": "0xFF",
+        "values": [
+          "0xC0",
+          "0xC1",
+          "0xC2",
+          "0xC3",
+          "0xC4"
+        ]
+      },
+      "verified": true,
+      "note": "EC 0xD2. Measured: Normal (0xC1) 39 W / 4.2 GHz, Super Battery (0xC2) 10 W / 1.9 GHz. Extreme 0xC4 per msi-ec CONF_G2_6."
+    },
+    "fanMode": {
+      "route": "wmi2",
+      "offset": "0xD4",
+      "mask": "0xFF",
+      "values": {
+        "auto": "0x0D",
+        "silent": "0x1D",
+        "advanced": "0x4D"
+      },
+      "expect": {
+        "mask": "0x0F",
+        "values": [
+          "0x0D"
+        ]
+      },
+      "verified": true,
+      "note": "EC 0xD4: auto 0x0D, silent 0x1D. Custom curves need 0x4D (MSI Center's value): the fan-curve check saw the fan speed up with it. Written only if the current byte's low nibble is 0xD."
+    },
+    "kbdBacklight": {
+      "route": "wmi2",
+      "offset": "0xD3",
+      "mask": "0x03",
+      "min": 0,
+      "max": 3,
+      "expect": {
+        "mask": "0xFC",
+        "values": [
+          "0x80"
+        ]
+      },
+      "verified": true,
+      "note": "EC 0xD3 low 2 bits. Wizard: 3 -> 0 accepted and seen, put back."
+    },
+    "coolerBoost": {
+      "route": "wmi2",
+      "offset": "0x98",
+      "mask": "0x80",
+      "min": 0,
+      "max": 1,
+      "verified": true,
+      "note": "EC 0x98 bit 7. Wizard: fan 2774 -> 6233 RPM, put back."
+    },
+    "chargeLimit": {
+      "route": "wmi2",
+      "offset": "0xD7",
+      "mask": "0x7F",
+      "min": 50,
+      "max": 100,
+      "verified": true,
+      "note": "EC 0xD7: bit 7 kept, low 7 bits = percent (0 = never set). Wizard: 100 accepted and read back. Written only if bit 7 is set.",
+      "expect": {
+        "mask": "0x80",
+        "values": [
+          "0x80"
+        ]
+      }
+    },
+    "cpuTemp": {
+      "route": "wmi2",
+      "offset": "0x68",
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "EC 0x68, same as WMI1 (msi-ec G2 rt_temp)."
+    },
+    "cpuFan": {
+      "route": "wmi2",
+      "offset": "0x71",
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "EC 0x71 fan duty, same as WMI1 (msi-ec G2 rt_fan_speed)."
+    },
+    "gpuTemp": {
+      "route": "wmi2",
+      "offset": "0x80",
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "EC 0x80, same as WMI1."
+    },
+    "gpuFan": {
+      "route": "wmi2",
+      "offset": "0x89",
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "EC 0x89 fan duty, same as WMI1."
+    },
+    "cpuFanTachHi": {
+      "route": "wmi2",
+      "block": {
+        "method": "GetFan",
+        "parameter": 0,
+        "byte": 0
+      },
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "Get_Fan(0) byte 0: CPU tachometer high byte (MSI: rpm = 480000 / raw)."
+    },
+    "cpuFanTachLo": {
+      "route": "wmi2",
+      "block": {
+        "method": "GetFan",
+        "parameter": 0,
+        "byte": 1
+      },
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "Get_Fan(0) byte 1: CPU tachometer low byte."
+    },
+    "gpuFanTachHi": {
+      "route": "wmi2",
+      "block": {
+        "method": "GetFan",
+        "parameter": 0,
+        "byte": 2
+      },
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "Get_Fan(0) byte 2: GPU tachometer high byte."
+    },
+    "gpuFanTachLo": {
+      "route": "wmi2",
+      "block": {
+        "method": "GetFan",
+        "parameter": 0,
+        "byte": 3
+      },
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "Get_Fan(0) byte 3: GPU tachometer low byte."
+    },
+    "cpuCurveTemp0": {
+      "route": "wmi2",
+      "offset": "0x69",
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "CPU curve temperature: EC 0x69-0x6E as on WMI1."
+    },
+    "cpuCurveSpeed0": {
+      "route": "wmi2",
+      "block": {
+        "method": "GetFan",
+        "parameter": 1,
+        "byte": 1
+      },
+      "mask": "0xFF",
+      "min": 0,
+      "max": 100,
+      "verified": true,
+      "note": "CPU curve speed point 0: Get_Fan(1) byte 1, written with Set_Fan(1) like MSI Center (the EC address stays hidden). Speeds are percent on this model (0-100): 40 reads ~2400 RPM, Cooler Boost 6233 RPM. The firmware keeps a 7th point (80 °C and up, byte 7) that Wyvern leaves as it is."
+    },
+    "gpuCurveTemp0": {
+      "route": "wmi2",
+      "offset": "0x81",
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "GPU curve temperature: EC 0x81-0x86 as on WMI1."
+    },
+    "gpuCurveSpeed0": {
+      "route": "wmi2",
+      "block": {
+        "method": "GetFan",
+        "parameter": 2,
+        "byte": 1
+      },
+      "mask": "0xFF",
+      "min": 0,
+      "max": 100,
+      "verified": true,
+      "note": "GPU curve speed point 0: Get_Fan(2) byte 1, written with Set_Fan(2) like MSI Center (the EC address stays hidden). Speeds are percent on this model (0-100): 40 reads ~2400 RPM, Cooler Boost 6233 RPM. The firmware keeps a 7th point (80 °C and up, byte 7) that Wyvern leaves as it is."
+    },
+    "cpuCurveTemp1": {
+      "route": "wmi2",
+      "offset": "0x6A",
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "CPU curve temperature: EC 0x69-0x6E as on WMI1."
+    },
+    "cpuCurveSpeed1": {
+      "route": "wmi2",
+      "block": {
+        "method": "GetFan",
+        "parameter": 1,
+        "byte": 2
+      },
+      "mask": "0xFF",
+      "min": 0,
+      "max": 100,
+      "verified": true,
+      "note": "CPU curve speed point 1: Get_Fan(1) byte 2, written with Set_Fan(1) like MSI Center (the EC address stays hidden). Speeds are percent on this model (0-100): 40 reads ~2400 RPM, Cooler Boost 6233 RPM. The firmware keeps a 7th point (80 °C and up, byte 7) that Wyvern leaves as it is."
+    },
+    "gpuCurveTemp1": {
+      "route": "wmi2",
+      "offset": "0x82",
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "GPU curve temperature: EC 0x81-0x86 as on WMI1."
+    },
+    "gpuCurveSpeed1": {
+      "route": "wmi2",
+      "block": {
+        "method": "GetFan",
+        "parameter": 2,
+        "byte": 2
+      },
+      "mask": "0xFF",
+      "min": 0,
+      "max": 100,
+      "verified": true,
+      "note": "GPU curve speed point 1: Get_Fan(2) byte 2, written with Set_Fan(2) like MSI Center (the EC address stays hidden). Speeds are percent on this model (0-100): 40 reads ~2400 RPM, Cooler Boost 6233 RPM. The firmware keeps a 7th point (80 °C and up, byte 7) that Wyvern leaves as it is."
+    },
+    "cpuCurveTemp2": {
+      "route": "wmi2",
+      "offset": "0x6B",
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "CPU curve temperature: EC 0x69-0x6E as on WMI1."
+    },
+    "cpuCurveSpeed2": {
+      "route": "wmi2",
+      "block": {
+        "method": "GetFan",
+        "parameter": 1,
+        "byte": 3
+      },
+      "mask": "0xFF",
+      "min": 0,
+      "max": 100,
+      "verified": true,
+      "note": "CPU curve speed point 2: Get_Fan(1) byte 3, written with Set_Fan(1) like MSI Center (the EC address stays hidden). Speeds are percent on this model (0-100): 40 reads ~2400 RPM, Cooler Boost 6233 RPM. The firmware keeps a 7th point (80 °C and up, byte 7) that Wyvern leaves as it is."
+    },
+    "gpuCurveTemp2": {
+      "route": "wmi2",
+      "offset": "0x83",
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "GPU curve temperature: EC 0x81-0x86 as on WMI1."
+    },
+    "gpuCurveSpeed2": {
+      "route": "wmi2",
+      "block": {
+        "method": "GetFan",
+        "parameter": 2,
+        "byte": 3
+      },
+      "mask": "0xFF",
+      "min": 0,
+      "max": 100,
+      "verified": true,
+      "note": "GPU curve speed point 2: Get_Fan(2) byte 3, written with Set_Fan(2) like MSI Center (the EC address stays hidden). Speeds are percent on this model (0-100): 40 reads ~2400 RPM, Cooler Boost 6233 RPM. The firmware keeps a 7th point (80 °C and up, byte 7) that Wyvern leaves as it is."
+    },
+    "cpuCurveTemp3": {
+      "route": "wmi2",
+      "offset": "0x6C",
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "CPU curve temperature: EC 0x69-0x6E as on WMI1."
+    },
+    "cpuCurveSpeed3": {
+      "route": "wmi2",
+      "block": {
+        "method": "GetFan",
+        "parameter": 1,
+        "byte": 4
+      },
+      "mask": "0xFF",
+      "min": 0,
+      "max": 100,
+      "verified": true,
+      "note": "CPU curve speed point 3: Get_Fan(1) byte 4, written with Set_Fan(1) like MSI Center (the EC address stays hidden). Speeds are percent on this model (0-100): 40 reads ~2400 RPM, Cooler Boost 6233 RPM. The firmware keeps a 7th point (80 °C and up, byte 7) that Wyvern leaves as it is."
+    },
+    "gpuCurveTemp3": {
+      "route": "wmi2",
+      "offset": "0x84",
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "GPU curve temperature: EC 0x81-0x86 as on WMI1."
+    },
+    "gpuCurveSpeed3": {
+      "route": "wmi2",
+      "block": {
+        "method": "GetFan",
+        "parameter": 2,
+        "byte": 4
+      },
+      "mask": "0xFF",
+      "min": 0,
+      "max": 100,
+      "verified": true,
+      "note": "GPU curve speed point 3: Get_Fan(2) byte 4, written with Set_Fan(2) like MSI Center (the EC address stays hidden). Speeds are percent on this model (0-100): 40 reads ~2400 RPM, Cooler Boost 6233 RPM. The firmware keeps a 7th point (80 °C and up, byte 7) that Wyvern leaves as it is."
+    },
+    "cpuCurveTemp4": {
+      "route": "wmi2",
+      "offset": "0x6D",
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "CPU curve temperature: EC 0x69-0x6E as on WMI1."
+    },
+    "cpuCurveSpeed4": {
+      "route": "wmi2",
+      "block": {
+        "method": "GetFan",
+        "parameter": 1,
+        "byte": 5
+      },
+      "mask": "0xFF",
+      "min": 0,
+      "max": 100,
+      "verified": true,
+      "note": "CPU curve speed point 4: Get_Fan(1) byte 5, written with Set_Fan(1) like MSI Center (the EC address stays hidden). Speeds are percent on this model (0-100): 40 reads ~2400 RPM, Cooler Boost 6233 RPM. The firmware keeps a 7th point (80 °C and up, byte 7) that Wyvern leaves as it is."
+    },
+    "gpuCurveTemp4": {
+      "route": "wmi2",
+      "offset": "0x85",
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "GPU curve temperature: EC 0x81-0x86 as on WMI1."
+    },
+    "gpuCurveSpeed4": {
+      "route": "wmi2",
+      "block": {
+        "method": "GetFan",
+        "parameter": 2,
+        "byte": 5
+      },
+      "mask": "0xFF",
+      "min": 0,
+      "max": 100,
+      "verified": true,
+      "note": "GPU curve speed point 4: Get_Fan(2) byte 5, written with Set_Fan(2) like MSI Center (the EC address stays hidden). Speeds are percent on this model (0-100): 40 reads ~2400 RPM, Cooler Boost 6233 RPM. The firmware keeps a 7th point (80 °C and up, byte 7) that Wyvern leaves as it is."
+    },
+    "cpuCurveTemp5": {
+      "route": "wmi2",
+      "offset": "0x6E",
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "CPU curve temperature: EC 0x69-0x6E as on WMI1."
+    },
+    "cpuCurveSpeed5": {
+      "route": "wmi2",
+      "block": {
+        "method": "GetFan",
+        "parameter": 1,
+        "byte": 6
+      },
+      "mask": "0xFF",
+      "min": 0,
+      "max": 100,
+      "verified": true,
+      "note": "CPU curve speed point 5: Get_Fan(1) byte 6, written with Set_Fan(1) like MSI Center (the EC address stays hidden). Speeds are percent on this model (0-100): 40 reads ~2400 RPM, Cooler Boost 6233 RPM. The firmware keeps a 7th point (80 °C and up, byte 7) that Wyvern leaves as it is."
+    },
+    "gpuCurveTemp5": {
+      "route": "wmi2",
+      "offset": "0x86",
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "GPU curve temperature: EC 0x81-0x86 as on WMI1."
+    },
+    "gpuCurveSpeed5": {
+      "route": "wmi2",
+      "block": {
+        "method": "GetFan",
+        "parameter": 2,
+        "byte": 6
+      },
+      "mask": "0xFF",
+      "min": 0,
+      "max": 100,
+      "verified": true,
+      "note": "GPU curve speed point 5: Get_Fan(2) byte 6, written with Set_Fan(2) like MSI Center (the EC address stays hidden). Speeds are percent on this model (0-100): 40 reads ~2400 RPM, Cooler Boost 6233 RPM. The firmware keeps a 7th point (80 °C and up, byte 7) that Wyvern leaves as it is."
+    }
+  }
+}

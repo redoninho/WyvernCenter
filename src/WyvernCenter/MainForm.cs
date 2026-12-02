@@ -328,7 +328,6 @@ public sealed class MainForm : Form
             lblCardCpu.Text = "Read-only: " + (!app.IsAdmin ? "run as administrator to change settings."
                 : !SecureStorage.Ready ? "the data folder isn't available (see the status line)." : app.Support switch
             {
-                _ when app.Interface == FirmwareInterface.Wmi2 => "newer MSI laptops are read-only in this version (beta). See Settings → This laptop.",
                 ModelSupport.SameBoard => "this firmware version isn't confirmed yet. See Settings → This laptop.",
                 ModelSupport.Generic => "this MSI model has no profile yet. See Settings → This laptop.",
                 ModelSupport.None => "no MSI firmware interface found on this laptop.",
@@ -362,21 +361,26 @@ public sealed class MainForm : Form
         btnCoolerBoost.Enabled = app.MaxCoolingAvailable;
         tips.SetToolTip(btnCoolerBoost, TextWrap.Lines(app.MaxCoolingAvailable
             ? "All fans to full speed (loud), like MSI's Cooler Boost. Click again to put your fans back."
-            : "Needs a confirmed model whose fan curves Wyvern Center can set."));
+            : "Needs a laptop whose Cooler Boost or fan curves Wyvern Center can set."));
         lblCooling.Text = app.FailsafeEngaged ? "Cooling: thermal failsafe (max fans)" : boostOn ? "Cooling: Cooler Boost" : "Cooling";
         lblCooling.ForeColor = app.FailsafeEngaged ? Theme.Warn : Theme.ForeMain;
 
         var charge = app.Cached("chargeLimit");
+        if (charge is < 50) charge = 100; // the EC holds 0 until a limit is first set: no limit
         var chargeOn = ec.IsAvailable("chargeLimit");
+        var wmi2 = app.Interface == FirmwareInterface.Wmi2;
         lblBattery.Text = charge is int c ? $"Battery Charge Limit: {c}%" : "Battery Charge Limit";
         ShowChargeNotice(!chargeOn);
-        lblChargeOff.Text = app.Interface == FirmwareInterface.Wmi2 ? "Read-only (beta)"
+        lblChargeOff.Text = wmi2 ? (ec.ReadOnlyMode ? "Read-only (see Settings → This laptop)" : "Not available on this model")
             : !app.MsiServiceSwitchShown ? "Not available"
             : !app.MsiServiceInstalled ? "Needs MSI's Dragon Center service (hover)"
             : "Off: turn on in Settings → This laptop (hover)";
-        var chargeWhy = chargeOn ? "Stop charging at this level to slow battery wear. Set through MSI's Dragon Center service, " +
+        var chargeWhy = chargeOn && wmi2 ? "Stop charging at this level to slow battery wear. Set directly in the laptop's firmware; no MSI software needed."
+            : chargeOn ? "Stop charging at this level to slow battery wear. Set through MSI's Dragon Center service, " +
                 "which Wyvern starts for the change and stops again a few seconds later."
-            : app.Interface == FirmwareInterface.Wmi2 ? "Read-only on newer MSI laptops in this version (beta)."
+            : wmi2 ? (ec.ReadOnlyMode
+                ? "Wyvern Center isn't allowed to change this laptop yet: see Settings → This laptop."
+                : "This laptop's firmware didn't answer the way Wyvern expects for the charge limit, so it is left alone.")
             : !app.MsiServiceSwitchShown ? "Needs Wyvern Center running as administrator on an MSI laptop."
             : !app.MsiServiceInstalled
                 ? "On this laptop the firmware doesn't expose the charge limit, so it's set through MSI's own Dragon Center " +

@@ -98,7 +98,13 @@ The fields:
 - **`readOnly: true`**: a sensor. It is never written.
 - **`expect`** (optional): `{ "mask": "0xFF", "values": [...] }`. The current byte, masked, must be one of these
   values before a write. The generic profile uses this to refuse writing a register that isn't what it expects.
-- **`curve.maxSpeed`**: full fan speed on this model's scale. It is 150 on the GF63; some models use 100.
+- **`curve.maxSpeed`**: full fan speed on this model's scale. It is 150 on the GF63 and 100 on the Thin 15 B12UCX.
+  Profiles and the curve editor always work on a 0–150 scale; Wyvern converts to the model's scale when it writes.
+  To tell which a model uses, compare the fan duty byte (`0x71`) with the RPM at that moment and the RPM in Cooler Boost.
+- **11th gen and later (`"interface": "wmi2"`)**: copy
+  [`thin-15-b12ucx.json`](../src/WyvernCenter.Core/Profiles/thin-15-b12ucx.json) instead. Settings use
+  `"route": "wmi2"` with an EC `offset`, or a `block` for fan-curve points. The owner's "Verify my laptop" run tells
+  you which settings work and which custom fan mode (`0x4D` or `0x8D`) the model follows.
 - **Setting names:** the app looks settings up by name. Keep the names used in the GF63 file: `shiftMode`,
   `fanMode`, `kbdBacklight`, `cpuTemp`, `cpuCurveSpeed0`–`5`, `coolerBoost`, `chargeLimit` and so on.
 

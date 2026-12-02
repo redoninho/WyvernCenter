@@ -11,7 +11,10 @@ public static class FanControl
     public static int[] ReadThresholds(EcController ec, string side) =>
         Enumerable.Range(0, FanCurveRules.Points).Select(i => ec.Get($"{side}CurveTemp{i}")).ToArray();
 
-    /// <summary>Validates both curves, writes them, then switches to advanced mode (the firmware follows the curve registers).</summary>
+    /// <summary>
+    /// Validates both curves, writes them, then switches to advanced mode (the firmware follows the curve registers).
+    /// Curves are given on the app's 0-150 scale and converted to the model's.
+    /// </summary>
     public static IReadOnlyList<SetResult> ApplyCurves(EcController ec, IReadOnlyList<int> cpuCurve, IReadOnlyList<int> gpuCurve)
     {
         var profile = ec.Profile;
@@ -20,7 +23,9 @@ public static class FanControl
         if (profile is null || modes is null || !modes.TryGetValue("advanced", out var advanced))
             return new[] { new SetResult("fanMode", SetOutcome.Rejected, "no advanced fan mode for this model") };
 
-        var curves = new[] { ("cpu", cpuCurve), ("gpu", gpuCurve) };
+        // Profiles hold speeds on the app's 0-150 scale; from here on they are on this model's own scale.
+        IReadOnlyList<int> Ec(IReadOnlyList<int> curve) => curve.Select(v => FanPercent.ToEc(v, profile.Curve.MaxSpeed)).ToArray();
+        var curves = new[] { ("cpu", Ec(cpuCurve)), ("gpu", Ec(gpuCurve)) };
         foreach (var (side, curve) in curves)
         {
             var errors = FanCurveRules.Validate(curve, profile.Curve);

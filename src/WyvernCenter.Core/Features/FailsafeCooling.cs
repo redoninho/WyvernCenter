@@ -5,7 +5,8 @@ namespace WyvernCenter.Core.Features;
 public sealed record FailsafeRelease(IReadOnlyList<SetResult> Results, bool UserFanPending);
 
 /// <summary>
-/// What the thermal failsafe does to the fans. Engage puts both fan curves at maximum through the firmware (local and
+/// What the thermal failsafe does to the fans. Where the firmware exposes Cooler Boost (WMI v2 laptops) Engage just
+/// switches that on and Release puts it back. Elsewhere: Engage puts both fan curves at maximum through the firmware (local and
 /// fast; never through MSI's service: Cooler Boost on top is FailsafeBoost's job, on the hardware queue). Enforce
 /// re-asserts that every tick (something else may have overwritten it). Release undoes only what Engage changed, unless the user changed
 /// things meanwhile or the state before couldn't be read (then the caller re-applies the profile).
@@ -21,7 +22,12 @@ public sealed class FailsafeCooling
 
     public bool Active { get; private set; }
     /// <summary>This model's fan curves can be written, so the failsafe can force full speed (false on unconfirmed models).</summary>
-    public bool CanMaxFans => CurvesWritable;
+    public bool CanMaxFans => CurvesWritable || BoostWritable;
+    // Cooler Boost held by this class (models whose firmware exposes it: WMI v2 laptops).
+    private bool _viaBoost;
+    private int? _boostBefore;
+    private const string Boost = "coolerBoost";
+    private bool BoostWritable => _ec.IsAvailable(Boost);
     private bool _movedToAuto;
     public bool UserFanChanged { get; private set; }
 
@@ -34,6 +40,14 @@ public sealed class FailsafeCooling
     {
         Active = true;
         UserFanChanged = false;
+        // The firmware's own Cooler Boost where it can be set: real full speed whatever the curves say, and nothing
+        // else about the fans has to change (or be put back).
+        if (BoostWritable)
+        {
+            if (!_viaBoost) _boostBefore = _ec.TryGet(Boost);
+            _viaBoost = true;
+            return new[] { _ec.Set(Boost, 1) };
+        }
         return Fallback();
     }
 
@@ -41,6 +55,11 @@ public sealed class FailsafeCooling
     {
         if (!Active) return Array.Empty<SetResult>();
         var results = new List<SetResult>();
+        if (_viaBoost)
+        {
+            if (_ec.TryGet(Boost) != 1) results.Add(_ec.Set(Boost, 1));
+            return results;
+        }
         if (!CurvesWritable)
         {
             if (_movedToAuto && FanValue("auto") is int auto && _ec.TryGet("fanMode") != auto) results.Add(_ec.Set("fanMode", auto));
@@ -57,6 +76,16 @@ public sealed class FailsafeCooling
     public FailsafeRelease Release()
     {
         var results = new List<SetResult>();
+        if (_viaBoost)
+        {
+            // The curves and fan mode were never touched. Fan writes are held back while a hold is active, so a
+            // profile picked meanwhile still has to be applied by the caller.
+            results.Add(_ec.Set(Boost, _boostBefore ?? 0));
+            var changed = UserFanChanged;
+            Active = UserFanChanged = _viaBoost = false;
+            _boostBefore = null;
+            return new FailsafeRelease(results, changed);
+        }
         // If any "before" value couldn't be read at engage, don't guess: the caller re-applies the profile.
         var curves = CurvesWritable;
         if (!curves)

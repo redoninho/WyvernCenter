@@ -165,13 +165,16 @@ public class Wmi2Tests : IDisposable
     }
 
     [Fact]
-    public void AnyWmi2Firmware_GetsTheReadOnlyWmi2Profile()
+    public void AnyWmi2Firmware_GetsTheGenericWmi2Profile()
     {
         var m = ProfileCatalog.Resolve("1585EMS1.112", FirmwareInterface.Wmi2);
         Assert.Equal(ModelSupport.Generic, m.Support);
         var p = m.Profile!;
         Assert.Equal(FirmwareInterface.Wmi2, p.Interface);
-        Assert.All(p.Settings.Values, s => Assert.True(s.ReadOnly, s.Name));
+        // Only the basics can change (behind the experimental opt-in); fans and sensors are read-only.
+        var writable = new[] { "shiftMode", "kbdBacklight", "coolerBoost", "chargeLimit" };
+        Assert.All(p.Settings.Values, s => Assert.Equal(!writable.Contains(s.Name), s.ReadOnly));
+        Assert.All(writable.Where(n => n != "coolerBoost"), n => Assert.NotEmpty(p.Settings[n].ExpectValues!));
         Assert.All(p.Settings.Values, s => Assert.Equal(Route.Wmi2, s.Route));
         // The fixed WMI v2 addresses MSI Center uses (and msi-ec's G2 layouts).
         Assert.Equal(0xD2, p.Settings["shiftMode"].EcOffset);
@@ -227,13 +230,14 @@ public class Wmi2Tests : IDisposable
     }
 
     [Fact]
-    public void Controller_NeverWritesWmi2()
+    public void Controller_WithoutTheWriteSwitch_NothingReachesTheFirmware()
     {
+        // Wmi2Ec.WritesEnabled is off until AppController turns it on for a laptop it may change.
         var (ec, fw) = Controller(canWrite: true);
         fw.Ram[0xD2] = 0xC1;
-        Assert.False(ec.IsAvailable("shiftMode"));
+        Assert.False(ec.IsAvailable("fanMode"));
         Assert.False(ec.Set("shiftMode", 0xC4).Ok);
-        Assert.Empty(ec.RestoreSnapshot().Where(r => r.Ok));
+        ec.RestoreSnapshot();
         Assert.DoesNotContain(fw.Calls, c => c.Method.ToString().StartsWith("Set", StringComparison.Ordinal));
         Assert.Equal(0xC1, fw.Ram[0xD2]);
     }
