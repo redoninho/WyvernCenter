@@ -137,7 +137,7 @@ public class UniversalFanCurveTests : IDisposable
     private static int[] Vga(FakeScm scm) => Enumerable.Range(11, 7).Select(i => scm[ScmClass.Vga, i]).ToArray();
 
     private static readonly int[] Gf63Now = { 30, 39, 45, 58, 68, 100, 85 };    // the GF63's registers today (report 2026-12-02)
-    private static readonly int[] Gs66Stock = { 35, 50, 60, 72, 80, 85, 100 };  // Mike's GS66 10SE, never set by MSI software
+    private static readonly int[] Gs66Stock = { 35, 50, 60, 72, 80, 85, 100 };  // a GS66 Stealth 10SE tester's, never set by MSI software
 
     [Fact]
     public void Gf63_TheCurveNowAlsoHoldsAbove88Degrees()
@@ -152,7 +152,7 @@ public class UniversalFanCurveTests : IDisposable
     }
 
     [Fact]
-    public void Gs66_MikesLaptop_FanCurvesWorkWithoutAnyTest()
+    public void Gs66_TestersLaptop_FanCurvesWorkWithoutAnyTest()
     {
         var m = ProfileCatalog.Resolve("16V1EMS1.111");
         Assert.Equal(ModelSupport.Supported, m.Support);
