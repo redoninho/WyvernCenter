@@ -21,7 +21,7 @@ public readonly record struct Sensors(int? CpuTemp, int? CpuFan, int? GpuTemp, i
 /// </summary>
 public sealed class AppController : ApplicationContext
 {
-    public const string Version = "0.5.8";
+    public const string Version = "0.5.9";
 
     public AppSettings Settings { get; }
     public EcController Ec { get; }
@@ -1359,6 +1359,38 @@ public sealed class AppController : ApplicationContext
         Post(() => { done(ok, note); Notify(); });
     });
 
+    /// <summary>
+    /// Every firmware byte Wyvern can read (WMI v2: the EC's 256; WMI v1: the SCM0 classes), on the hardware queue, for
+    /// the MSI-level step's before/during comparison. Null when nothing could be read.
+    /// </summary>
+    public void VerifySnapshot(Action<IReadOnlyDictionary<string, int>?> done) => hw.Enqueue(() =>
+    {
+        IReadOnlyDictionary<string, int>? snap = null;
+        try { snap = wmi2 is not null ? FirmwareSnapshot.FromWmi2(wmi2) : FirmwareSnapshot.FromScm(scmTransport); }
+        catch (Exception ex) { LogOnce("firmware snapshot: " + ex.Message); }
+        if (snap is { Count: 0 }) snap = null;
+        Post(() => done(snap));
+    });
+
+    /// <summary>Intel's power-tuning software (Dynamic Tuning / DPTF), for the report: on some laptops the levels need it.</summary>
+    private static string PowerTuningText()
+    {
+        try
+        {
+            var all = System.ServiceProcess.ServiceController.GetServices()
+                .Concat(System.ServiceProcess.ServiceController.GetDevices())
+                .Select(s =>
+                {
+                    // One service that can't be queried mustn't hide the rest.
+                    using (s)
+                        try { return (s.ServiceName, s.DisplayName, s.Status.ToString()); }
+                        catch { return (s.ServiceName, s.DisplayName, "state unknown"); }
+                }).ToList();
+            return PowerTuning.Describe(all);
+        }
+        catch (Exception ex) { return "couldn't check: " + ex.Message; }
+    }
+
     public void VerifyRead(string setting, Action<int?> done) => hw.Enqueue(() =>
     {
         var v = Ec.TryGet(setting);
@@ -1785,7 +1817,8 @@ public sealed class AppController : ApplicationContext
             Wmi("Win32_VideoController", "Name", " WHERE PNPDeviceID LIKE 'PCI%'").Split(" + "), FirmwareId, Support, Ec.Profile?.Name, scm, services, dsdtFile,
             wmi2 is null ? null : Wmi2Dump.Read(wmi2),
             File.Exists(VerifyFile) ? File.ReadAllText(VerifyFile) : null,
-            fanObserver.ToMarkdown(LevelName));
+            fanObserver.ToMarkdown(LevelName),
+            PowerTuningText());
         File.WriteAllText(Path.Combine(folder, "report.md"), SupportReport.Build(report));
         return folder;
     }

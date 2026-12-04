@@ -10,12 +10,14 @@ public class ModeMeasurementTests
     private static MonitorSample S(double? w, double? mhz, int? temp = 70) =>
         new(T0, temp, 100, null, null, w, null, null, null, mhz, 100, null, null, null, null, null, null, null);
 
-    /// <summary>One sample a second for a whole phase, starting at <paramref name="from"/> seconds.</summary>
-    private static MeasureEvent Feed(ModeMeasurement m, int from, double w, double mhz)
+    /// <summary>One sample a second until the measurement asks for something, starting at <paramref name="from"/> seconds.</summary>
+    private static MeasureEvent Feed(ModeMeasurement m, int from, double w, double mhz) => Feed(m, from, _ => w, mhz);
+
+    private static MeasureEvent Feed(ModeMeasurement m, int from, Func<int, double> wattsAt, double mhz)
     {
         var last = MeasureEvent.None;
-        for (var t = from; t <= from + ModeMeasurement.PhaseSeconds && last == MeasureEvent.None; t++)
-            last = m.Sample(S(w, mhz), T0.AddSeconds(t), failsafe: false);
+        for (var t = from; t <= from + ModeMeasurement.TestPhaseSeconds && last == MeasureEvent.None; t++)
+            last = m.Sample(S(wattsAt(t - from), mhz), T0.AddSeconds(t), failsafe: false);
         return last;
     }
 
@@ -33,6 +35,42 @@ public class ModeMeasurementTests
         Assert.Equal(MeasureEvent.Finished, Feed(m, 17, 15, 2400));
         Assert.Equal(new LoadReading(15, 2400, 70), m.After);
         Assert.Equal(3, m.Phase);
+    }
+
+    [Fact]
+    public void TheTestLevelRunsLonger_AndItsLastSecondsCount()
+    {
+        // A limit that only bites after ~18 s (e.g. once the CPU's turbo time window ends) still shows.
+        var m = new ModeMeasurement(T0);
+        Assert.Equal(MeasureEvent.SwitchNow, Feed(m, 0, 53, 4200));
+        m.Switched(T0.AddSeconds(16));
+        Assert.Equal(MeasureEvent.Finished, Feed(m, 16, s => s < 18 ? 50 : 20, 4200));
+        Assert.Equal(20, m.After!.Watts);
+        Assert.Equal(StepAnswer.Yes, ModeMeasurement.Verdict(m.Before, m.After, "Normal", "Super Battery").Answer);
+        Assert.Equal(ModeMeasurement.TestPhaseSeconds, ModeMeasurement.CurrentPhaseSeconds * 2);
+    }
+
+    [Fact]
+    public void Trace_ShowsPowerEveryFiveSeconds()
+    {
+        var m = new ModeMeasurement(T0);
+        Feed(m, 0, 53, 4200);
+        m.Switched(T0.AddSeconds(16));
+        Feed(m, 16, s => s < 18 ? 50 : 20, 4200);
+        var trace = m.Trace("Normal", "Super Battery");
+        Assert.Equal("Normal 53 · 53 · 53 W; Super Battery 50 · 50 · 50 · 38 · 20 · 20 W (every 5 s)", trace);
+    }
+
+    [Fact]
+    public void FirmwareSnapshot_IsDueOnce_HalfwayThroughTheTestLevel()
+    {
+        var m = new ModeMeasurement(T0);
+        Assert.False(m.SnapshotDue(T0.AddSeconds(14)));              // still the current level
+        Feed(m, 0, 53, 4200);
+        m.Switched(T0.AddSeconds(16));
+        Assert.False(m.SnapshotDue(T0.AddSeconds(16 + ModeMeasurement.SnapshotAtSeconds - 1)));
+        Assert.True(m.SnapshotDue(T0.AddSeconds(16 + ModeMeasurement.SnapshotAtSeconds)));
+        Assert.False(m.SnapshotDue(T0.AddSeconds(16 + ModeMeasurement.SnapshotAtSeconds + 1)));
     }
 
     [Fact]

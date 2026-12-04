@@ -71,8 +71,8 @@ public static class VerifyPlan
         if (Testable("shiftMode"))
             steps.Add(new("modeMeasure", StepKind.Measure, "MSI level (measured)",
                 "The MSI level (Super Battery, Normal, Extreme; MSI Center calls them its modes) sets the firmware's power " +
-                $"limits, so it only shows under load. Wyvern runs the CPU at full load for {ModeMeasurement.PhaseSeconds} s in your " +
-                $"current level, then {ModeMeasurement.PhaseSeconds} s in another, compares power and clock, and puts your level back. " +
+                $"limits, so it only shows under load. Wyvern runs the CPU at full load for {ModeMeasurement.CurrentPhaseSeconds} s in your " +
+                $"current level, then {ModeMeasurement.TestPhaseSeconds} s in another, compares power and clock, and puts your level back. " +
                 "The fans may get louder.",
                 "Nothing to judge: Wyvern measures it. Click Run it.", "shiftMode"));
         // Fan curves need no step of their own: 0-150 on every laptop (MSI's own range), custom-curve mode 0x8D on WMI

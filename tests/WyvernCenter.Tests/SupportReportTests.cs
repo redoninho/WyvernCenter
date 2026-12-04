@@ -55,4 +55,11 @@ public class SupportReportTests
         Assert.DoesNotContain(ScmClass.SlaveBattery, SupportReport.ClassesToDump);
         Assert.Contains(ScmClass.System, SupportReport.ClassesToDump);
     }
-}
+
+    [Fact]
+    public void Build_SaysWhetherIntelPowerTuningIsInstalled_AndLeavesItOutWhenUnknown()
+    {
+        var with = SupportReport.Build(Sample() with { PowerTuning = "not found (no Intel Dynamic Tuning / DPTF driver or service)" });
+        Assert.Contains("- Intel power tuning (Dynamic Tuning / DPTF): not found", with);
+        Assert.DoesNotContain("Intel power tuning", SupportReport.Build(Sample()));
+    }}

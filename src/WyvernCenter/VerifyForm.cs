@@ -26,6 +26,10 @@ public sealed class VerifyForm : Form
     private string applyNote = "";
     // The measure step: the run in progress, the level names, and whether its result is in.
     private ModeMeasurement? measure;
+    // What the MSI-level step records for the report: plugged in or not, and the firmware's bytes before the switch
+    // and part-way into the test level (which bytes the level changed).
+    private string powerSource = "";
+    private IReadOnlyDictionary<string, int>? firmwareBefore, firmwareDuring;
     private string levelNow = "your level", levelTest = "the other level";
     private bool measured, viewing;
     // Fan tests (Max Cooling, Cooler Boost): the fan readings from just before the change, for the report.
@@ -356,6 +360,13 @@ public sealed class VerifyForm : Form
     private void StartMeasure()
     {
         measure = new ModeMeasurement(DateTime.Now);
+        powerSource = SystemInformation.PowerStatus.PowerLineStatus switch
+        {
+            PowerLineStatus.Online => "plugged in",
+            PowerLineStatus.Offline => "on battery",
+            _ => "power source unknown",
+        };
+        firmwareBefore = firmwareDuring = null;
         SetButtons(primary: null, answers: false, skip: true, skipText: "Stop");
         lblQuestion.Text = "Running. The fans may get louder.";
         app.SampleArrived += OnSample;
@@ -375,6 +386,7 @@ public sealed class VerifyForm : Form
                 lblLive.Text = $"Switching to {levelTest}…";
                 btnSkip.Enabled = false;
                 var step = Current;
+                app.VerifySnapshot(snap => firmwareBefore = snap); // queued before the switch, so it reads the old level
                 app.VerifyApply(step, (ok, note) =>
                 {
                     if (IsDisposed) return;
@@ -393,6 +405,7 @@ public sealed class VerifyForm : Form
                 FinishMeasure(m.StopReason);
                 break;
             default:
+                if (m.SnapshotDue(now)) app.VerifySnapshot(snap => firmwareDuring = snap);
                 lblLive.Text = m.Progress(now, s, m.Phase == 1 ? levelNow : levelTest);
                 break;
         }
@@ -413,7 +426,14 @@ public sealed class VerifyForm : Form
         void Show(string revertNote)
         {
             if (IsDisposed) return;
-            Record(step, answer, string.Join("; ", new[] { summary, applyNote, revertNote }.Where(n => n != "")));
+            // For a level that changes nothing (or only late), the report needs more than two averages.
+            var diagnostics = new[]
+            {
+                m.Trace(levelNow, levelTest),
+                powerSource,
+                m.Phase == 3 && applied ? $"firmware bytes changed by the switch: {FirmwareSnapshot.Diff(firmwareBefore, firmwareDuring)}" : "",
+            };
+            Record(step, answer, string.Join("; ", new[] { summary }.Concat(diagnostics).Concat(new[] { applyNote, revertNote }).Where(n => n != "")));
             measured = true;
             lblLive.ForeColor = answer == StepAnswer.Yes ? Theme.Accent : Theme.Warn;
             lblLive.Text = answer switch

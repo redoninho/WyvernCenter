@@ -29,7 +29,8 @@ public static class SupportReport
         string? DsdtFile,
         Wmi2Dump? Wmi2 = null,
         string? VerifyMarkdown = null,
-        string? FansMarkdown = null);
+        string? FansMarkdown = null,
+        string? PowerTuning = null);
 
     public static readonly IReadOnlyList<ScmClass> ClassesToDump =
         Enum.GetValues<ScmClass>().Where(c => c is not (ScmClass.MasterBattery or ScmClass.SlaveBattery)).ToList();
@@ -46,6 +47,7 @@ public static class SupportReport
         sb.AppendLine($"- EC firmware: {(i.FirmwareId == "" ? "(not readable)" : i.FirmwareId)}");
         sb.AppendLine($"- Support: {i.Support}{(i.ProfileName is null ? "" : $" (profile: {i.ProfileName})")}");
         foreach (var (name, status) in i.MsiServices) sb.AppendLine($"- {name}: {status}");
+        if (i.PowerTuning is not null) sb.AppendLine($"- Intel power tuning (Dynamic Tuning / DPTF): {i.PowerTuning}");
         if (i.DsdtFile is not null) sb.AppendLine($"- ACPI DSDT table saved as {i.DsdtFile} (attach it too: it maps each SCM0 value to an EC address)");
         sb.AppendLine();
         // A WMI v2 laptop has no SCM0: its section replaces the (all unreadable) SCM0 one.
