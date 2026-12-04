@@ -37,7 +37,7 @@ public class ModelSupportTests : IDisposable
         Assert.True(p.Generic);
         Assert.All(p.Settings.Values.Where(s => s.Name != "chargeLimit"), s => Assert.Equal(Route.Scm, s.Route)); // firmware only
         Assert.Equal(Route.Bridge, p.Settings["chargeLimit"].Route);                    // MSI's service, when switched on
-        Assert.All(p.Settings.Values.Where(s => s.Name.Contains("CurveSpeed")), s => Assert.True(s.ReadOnly)); // fan scale may differ
+        Assert.All(p.Settings.Values.Where(s => s.Name.Contains("CurveSpeed")), s => Assert.False(s.ReadOnly)); // MSI's own rule, behind the opt-in
         Assert.False(p.Settings["shiftMode"].ReadOnly);
         Assert.True(p.Settings.ContainsKey("cpuTemp"));
     }
@@ -57,13 +57,13 @@ public class ModelSupportTests : IDisposable
         Assert.All(ProfileCatalog.Models, p => Assert.False(p.Generic));
     }
 
-    private (EcController Ec, FakeScm Scm) Generic(int fanMode = 0x0D, int shift = 0xC1, int kbd = 0x80)
+    private (EcController Ec, FakeScm Scm) Generic(int fanMode = 0x0D, int shift = 0xC1, int kbd = 0x80, ModelProfile? profile = null)
     {
         var scm = new FakeScm();
         scm[ScmClass.System, 9] = fanMode;
         scm[ScmClass.System, 7] = shift;
         scm[ScmClass.System, 8] = kbd;
-        var ec = new EcController(ProfileCatalog.Generic, new EcAccess(scm),
+        var ec = new EcController(profile ?? ProfileCatalog.Generic, new EcAccess(scm),
             new SnapshotStore(Path.Combine(_dir, "s.json")), new WriteLog(Path.Combine(_dir, "l.txt")), canWrite: true);
         return (ec, scm);
     }
@@ -71,7 +71,7 @@ public class ModelSupportTests : IDisposable
     [Fact]
     public void Failsafe_WithoutWritableCurves_MovesSilentToTheFirmwaresAutoMode()
     {
-        var (ec, scm) = Generic(fanMode: 0x1D);
+        var (ec, scm) = Generic(fanMode: 0x1D, profile: TestProfiles.WithReadOnlyCurves(ProfileCatalog.Generic));
         var f = new FailsafeCooling(ec);
         Assert.False(f.CanMaxFans);
         f.Engage();
@@ -101,9 +101,9 @@ public class ModelSupportTests : IDisposable
             new SnapshotStore(Path.Combine(_dir, "g.json")), new WriteLog(Path.Combine(_dir, "g.txt")), canWrite: true)).CanMaxFans);
 
     [Fact]
-    public void ProfileOnGeneric_SkipsTheFansQuietly()
+    public void ProfileWithoutWritableCurves_SkipsTheFansQuietly()
     {
-        var (ec, scm) = Generic(fanMode: 0x0D);
+        var (ec, scm) = Generic(fanMode: 0x0D, profile: TestProfiles.WithReadOnlyCurves(ProfileCatalog.Generic));
         var results = new ProfileApplier(ec, new FakeCpuPower(), new FakeOverlay()).Apply(Presets.Create(Presets.Balanced));
         Assert.DoesNotContain(results, r => !r.Ok && (r.Setting.Contains("Curve") || r.Setting is "fanMode" or "fanCurve"));
         Assert.Equal(0x0D, scm[ScmClass.System, 9]);   // never switched to advanced on an unconfirmed model
@@ -129,7 +129,7 @@ public class ModelSupportTests : IDisposable
         var p = m.Profile!;
         Assert.Equal("MSI GS66 Stealth 10S", p.Name);
         Assert.False(p.Settings.ContainsKey("kbdBacklight"));                       // per-key RGB, not EC 0xF3
-        Assert.All(p.Settings.Values.Where(s => s.Name.Contains("CurveSpeed")), s => Assert.True(s.ReadOnly));
+        Assert.True(FanCurveRules.Writable(p));                                      // MSI's own curve rule, no test needed
     }
 
     [Fact]

@@ -35,14 +35,16 @@ public static class FanControl
         // moment it is written. Write in two passes so the curve is valid after every single write: first raise
         // points to max(old, new) from the hottest down, then lower them to the new values from the coolest up.
         // A write that fails part-way leaves a curve that still rises and still reaches full cooling.
+        // The firmware's 7th point (above its last threshold) takes the hottest point's value, so the curve holds there too.
         var results = new List<SetResult>();
-        foreach (var (side, curve) in curves)
+        foreach (var (side, userCurve) in curves)
         {
-            var old = Enumerable.Range(0, FanCurveRules.Points).Select(i => ec.TryGet($"{side}CurveSpeed{i}") ?? profile.Curve.MaxSpeed).ToArray();
+            var curve = FanCurveRules.WithTop(userCurve, FanCurveRules.TopPointUsable(ec, side));
+            var old = Enumerable.Range(0, curve.Length).Select(i => ec.TryGet($"{side}CurveSpeed{i}") ?? profile.Curve.MaxSpeed).ToArray();
             var current = (int[])old.Clone();
-            for (var i = FanCurveRules.Points - 1; i >= 0; i--)
+            for (var i = curve.Length - 1; i >= 0; i--)
                 if (!Write(Math.Max(old[i], curve[i]), i)) return results;
-            for (var i = 0; i < FanCurveRules.Points; i++)
+            for (var i = 0; i < curve.Length; i++)
                 if (!Write(curve[i], i)) return results;
 
             bool Write(int value, int i)
@@ -51,7 +53,9 @@ public static class FanControl
                 var r = ec.Set($"{side}CurveSpeed{i}", value);
                 results.Add(r);
                 if (r.Ok) current[i] = value;
-                return r.Ok;
+                // The 7th point is extra (MSI's own software never sets it): if this model won't take it, it keeps its
+                // own value and the six points still go on. A failed write was put back by the controller.
+                return r.Ok || i == FanCurveRules.TopPoint;
             }
         }
         results.Add(ec.Set("fanMode", advanced));

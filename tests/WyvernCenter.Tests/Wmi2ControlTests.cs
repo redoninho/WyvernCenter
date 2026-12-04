@@ -54,28 +54,29 @@ public class Wmi2ControlTests : IDisposable
     }
 
     [Fact]
-    public void Thin15_Profile_UsesMsiCentersCustomFanModeAndAPercentScale()
+    public void Thin15_Profile_UsesMsiCentersCustomFanModeAndMsisRange()
     {
         var p = Thin;
         Assert.Equal(FirmwareInterface.Wmi2, p.Interface);
         Assert.Equal(0x4D, p.Settings["fanMode"].Values!["advanced"]);
-        Assert.Equal(100, p.Curve.MaxSpeed);
+        Assert.Equal(new CurveRules(0, 150, 5, 100), p.Curve);
         Assert.True(FanCurveRules.Writable(p));
         Assert.All(p.Settings.Values, s => Assert.True(s.Verified));
-        Assert.All(p.Settings.Values.Where(s => s.Name.Contains("CurveSpeed")), s => Assert.Equal(100, s.Max));
+        Assert.All(p.Settings.Values.Where(s => s.Name.Contains("CurveSpeed")), s => Assert.Equal(150, s.Max));
         Assert.All(p.Settings.Values.Where(s => s.Name.Contains("Temp") || s.Name.Contains("Tach")), s => Assert.True(s.ReadOnly));
     }
 
     [Fact]
-    public void ApplyCurves_ConvertsTheAppScaleToTheModels_AndSwitchesToMsiCentersMode()
+    public void ApplyCurves_WritesMsisOwnValues_IncludingTheSeventhPoint_AndSwitchesToMsiCentersMode()
     {
         var ec = Controller(Thin);
-        var app = Presets.Curve(25, 40, 55, 70, 85, 100); // 0-150 scale
+        var app = Presets.Curve(25, 40, 55, 70, 85, 100); // per cent of 150
         var results = FanControl.ApplyCurves(ec, app, app);
         Assert.All(results, r => Assert.True(r.Ok, r.Setting + ": " + r.Message));
-        Assert.Equal(new byte[] { 25, 40, 55, 70, 85, 100 }, _fw.FanBlocks[1][1..7]);
-        Assert.Equal(new byte[] { 25, 40, 55, 70, 85, 100 }, _fw.FanBlocks[2][1..7]);
-        Assert.Equal(85, _fw.FanBlocks[1][7]);   // the firmware's 7th point is left alone
+        var want = app.Select(v => (byte)v).Append((byte)app[^1]).ToArray();
+        Assert.Equal(want, _fw.FanBlocks[1][1..8]);   // byte 7 = the hottest point: the curve also holds above 80 °C
+        Assert.Equal(want, _fw.FanBlocks[2][1..8]);
+        Assert.Equal(150, _fw.FanBlocks[1][7]);
         Assert.Equal(0x4D, _fw.Ram[0xD4]);
     }
 
@@ -91,20 +92,12 @@ public class Wmi2ControlTests : IDisposable
     }
 
     [Fact]
-    public void AppRules_PutTheModelsLimitsOnTheAppScale()
+    public void EveryPreset_PassesOnThisModel_WithNoConversion()
     {
-        var rules = FanPercent.AppRules(Thin.Curve);
-        Assert.Equal(150, rules.MaxSpeed);
-        Assert.Equal(100, rules.FloorSpeed);
-        // Every preset passes on this model, and what passes here passes after conversion.
+        Assert.Same(Thin.Curve, FanPercent.AppRules(Thin.Curve)); // 0-150 like every model: written as it is
         foreach (var id in Presets.Ids)
-        {
-            var p = Presets.Create(id);
-            Assert.Empty(FanCurveRules.Validate(p.CpuCurve, rules));
-            Assert.Empty(FanCurveRules.Validate(p.CpuCurve.Select(v => FanPercent.ToEc(v, 100)).ToArray(), Thin.Curve));
-        }
-        var gf63 = ProfileCatalog.Match("16R5EMS1.102")!.Curve;
-        Assert.Same(gf63, FanPercent.AppRules(gf63)); // 150-scale models are untouched
+            Assert.Empty(FanCurveRules.Validate(Presets.Create(id).CpuCurve, Thin.Curve));
+        // The conversion itself still works for a model that ever needs another range.
         Assert.Equal(60, FanPercent.ToApp(40, 100));
         Assert.Equal(92, FanPercent.ToApp(92, 150));
     }
@@ -158,17 +151,28 @@ public class Wmi2ControlTests : IDisposable
     }
 
     [Fact]
-    public void GenericWmi2_AllowsTheBasicsButNeverTheFans()
+    public void GenericWmi2_ControlOn_SetsFanCurvesTheWayMsiCenterDoes()
     {
+        // GP66 Leopard 11UH (report 2026-12-03): no profile, control switched on in set-up.
         var generic = ProfileCatalog.GenericFor(FirmwareInterface.Wmi2);
+        new byte[] { 0x40, 0, 40, 48, 56, 64, 74, 84 }.CopyTo(_fw.FanBlocks[1], 0);
         var ec = Controller(generic);
         Assert.True(ec.Set("shiftMode", 0xC2).Ok);
         Assert.True(ec.Set("coolerBoost", 1).Ok);
         Assert.True(ec.Set("chargeLimit", 80).Ok);
-        Assert.False(ec.IsAvailable("fanMode"));
-        Assert.False(FanCurveRules.Writable(generic));
+        Assert.True(FanCurveRules.Writable(generic));
         var curve = Presets.Curve(25, 40, 55, 70, 85, 100);
-        Assert.Empty(FanControl.ApplyCurves(ec, curve, curve));
+        Assert.All(FanControl.ApplyCurves(ec, curve, curve), r => Assert.True(r.Ok, r.Setting + ": " + r.Message));
+        Assert.Equal(0x4D, _fw.Ram[0xD4]);
+        Assert.Equal(curve.Select(v => (byte)v).Append((byte)curve[^1]).ToArray(), _fw.FanBlocks[1][1..8]);
+    }
+
+    [Fact]
+    public void GenericWmi2_ControlOff_TheFansAreLeftAlone()
+    {
+        var ec = Controller(ProfileCatalog.GenericFor(FirmwareInterface.Wmi2), canWrite: false);
+        var curve = Presets.Curve(25, 40, 55, 70, 85, 100);
+        Assert.All(FanControl.ApplyCurves(ec, curve, curve), r => Assert.False(r.Ok));
         Assert.Equal(0x0D, _fw.Ram[0xD4]);
         Assert.Equal(40, _fw.FanBlocks[1][2]);
     }
@@ -185,6 +189,27 @@ public class Wmi2ControlTests : IDisposable
         Assert.Equal(SetOutcome.Rejected, ec.Set("kbdBacklight", 1).Outcome);
         Assert.Equal(0x00, _fw.Ram[0xD2]);
         Assert.Equal(0x00, _fw.Ram[0xD7]);
+    }
+
+    [Fact]
+    public void FailsafeStartedDuringTheWizard_DoesNotKeepTheWizardsTestValueAsWhatToGoBackTo()
+    {
+        var wmi2 = Wmi2Ec.Detect(_fw)!;
+        var ec = new EcController(Thin, new EcAccess(new FakeScm(), wmi2), new SnapshotStore(Path.Combine(_dir, "s.json")),
+            new WriteLog(Path.Combine(_dir, "l.txt")), canWrite: true, canTest: true);
+        wmi2.WritesEnabled = true;
+        var session = new WyvernCenter.Core.Verify.VerifySession(ec);
+        Assert.True(session.Begin());
+        var boostStep = WyvernCenter.Core.Verify.VerifyPlan.For(ec, maxCoolingAvailable: true).Single(s => s.Id == "boostChange");
+        Assert.True(session.Apply(boostStep).Ok);         // the wizard has Cooler Boost on
+        var hold = new FailsafeCooling(ec);
+        hold.Engage();                                     // the thermal failsafe starts now
+        session.End();                                     // the wizard stops and puts its own change back
+        hold.Enforce();
+        Assert.Equal(0x86, _fw.Ram[0x98]);                 // the hold keeps full speed while it lasts
+        var released = hold.Release();
+        Assert.Equal(0x06, _fw.Ram[0x98]);                 // and ends with Cooler Boost off, not the wizard's test value
+        Assert.True(released.UserFanPending);              // the caller puts the real fans back
     }
 
     [Fact]

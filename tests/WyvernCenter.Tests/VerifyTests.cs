@@ -36,7 +36,7 @@ public class VerifyTests : IDisposable
         Assert.Equal("sensors", plan[0].Id);
         Assert.True(plan.TakeWhile(s => s.Kind is not (StepKind.Change or StepKind.Measure)).Count() > 1);
         Assert.All(plan.SkipWhile(s => s.Kind is not (StepKind.Change or StepKind.Measure)), s => Assert.True(s.Kind is StepKind.Change or StepKind.Measure));
-        Assert.Equal(new[] { "kbdChange", "modeMeasure", "fanCurveCheck", "fanScale", "boostChange", "chargeChange" },
+        Assert.Equal(new[] { "kbdChange", "modeMeasure", "boostChange", "chargeChange" },
             plan.Where(s => s.Kind is StepKind.Change or StepKind.Measure).Select(s => s.Id));
 
         var gf63 = new EcController(ProfileCatalog.Match("16R5EMS1.102"), new EcAccess(new FakeScm()),
@@ -44,7 +44,6 @@ public class VerifyTests : IDisposable
         var gPlan = VerifyPlan.For(gf63, maxCoolingAvailable: true);
         Assert.Contains(gPlan, s => s.Setting == VerifyPlan.MaxCooling);
         Assert.DoesNotContain(gPlan, s => s.Setting is "coolerBoost" or "chargeLimit"); // not on the GF63 any more
-        Assert.DoesNotContain(gPlan, s => s.Setting == VerifyPlan.FanCurve);           // its fan mode is already known
         Assert.DoesNotContain(gPlan, s => s.Id == "modeKey");
     }
 

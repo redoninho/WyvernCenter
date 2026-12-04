@@ -33,17 +33,6 @@ public sealed class VerifyForm : Form
 
     private static bool FanStep(VerifyStep s) => s.Setting is VerifyPlan.MaxCooling or "coolerBoost";
 
-    // The fan-curve check (WMI v2): the run in progress and what the writes reported.
-    private FanCurveCheck? fanCheck;
-    private string fanNotes = "";
-    private bool finishingFans;
-    /// <summary>The fan-mode byte the fan-curve check confirmed (null: not run, or the profile already knows it).</summary>
-    private int? confirmedFanMode;
-
-    // The fan-scale measurement: the run in progress and what the writes reported.
-    private FanCalibration? fanScale;
-    private string scaleNotes = "";
-    private bool finishingScale;
 
     private VerifyStep Current => steps[index];
 
@@ -124,7 +113,7 @@ public sealed class VerifyForm : Form
         lblTitle.Text = app.NeedsSetUp ? "Set up this laptop" : "Verify my laptop";
         lblBody.Text = "First Wyvern Center shows what it reads and you press a few keys: nothing is changed. Then, if you agree, " +
                        "it changes a few settings for a few seconds each and always puts them back." +
-                       (app.NeedsSetUp ? " At the end you can switch control on for this laptop, using what it measured here." : "");
+                       (app.NeedsSetUp ? " At the end you can switch control on for this laptop." : "");
         lblLive.Text = "";
         lblQuestion.Text = app.NeedsSetUp ? "Wyvern sends nothing by itself. At the end you can send a report by email." : "Your answers go into the support report.";
         SetButtons(primary: "Start");
@@ -141,12 +130,6 @@ public sealed class VerifyForm : Form
         measure = null;
         measured = false;
         fansBefore = "";
-        fanCheck = null;
-        fanNotes = "";
-        finishingFans = false;
-        fanScale = null;
-        scaleNotes = "";
-        finishingScale = false;
         lblLive.ForeColor = Theme.Accent;
         if (index >= steps.Count) { ShowDone(); return; }
         if (Current.Kind is StepKind.Change or StepKind.Measure && !consented) { ShowConsent(); return; }
@@ -155,7 +138,7 @@ public sealed class VerifyForm : Form
         {
             StepKind.Readings => "readings, nothing changes",
             StepKind.Observe => "you press a key, nothing changes",
-            StepKind.Measure when Current.Setting is VerifyPlan.FanCurve or VerifyPlan.FanScale => "Wyvern measures this, then puts your fans back",
+
             StepKind.Measure => "Wyvern measures this under load, then puts it back",
             _ => "Wyvern changes this briefly, then puts it back",
         };
@@ -165,8 +148,7 @@ public sealed class VerifyForm : Form
         lblLive.Text = "";
         if (Current.Kind == StepKind.Change)
             SetButtons(primary: "Change it", answers: false, skip: true);
-        else if (Current.Kind == StepKind.Measure && Current.Setting is VerifyPlan.FanCurve or VerifyPlan.FanScale)
-            SetButtons(primary: "Run it", answers: false, skip: true);
+
         else if (Current.Kind == StepKind.Measure)
         {
             SetButtons(primary: "Run it", answers: false, skip: true);
@@ -224,10 +206,7 @@ public sealed class VerifyForm : Form
             lblTitle.Text = "This laptop is ready";
             lblBody.Text = tally + "\n\nWyvern Center can now control this laptop. It checks each value before writing it, and " +
                            "Restore original settings undoes it all.";
-            lblLive.Text = app.FanCalibration is { UnlocksCurves: true } cal && app.FanCurvesIncluded
-                ? $"Fan curves too: this laptop counts fan speed to {cal.Scale}, top speed {cal.MaxRpm} RPM."
-                : app.FanCurvesNeedMeasuring ? "Fan curves stay off until both fan measurements succeed (run this again when the laptop is cool)."
-                : app.FanCurvesIncluded ? "" : "Fan curves aren't included on this model yet: sending the report is how they get added.";
+            lblLive.Text = app.FanCurvesIncluded ? "Fan curves too: set your own in Edit profile." : "";
             lblQuestion.Text = "Please send the report first: it gets your model built-in support. Turn on control restarts Wyvern.";
             SetButtons(primary: "Turn on control", answers: false, skip: true, skipText: "Close");
             Extra(btnExtra1, "Send report…", SendReport);
@@ -290,10 +269,8 @@ public sealed class VerifyForm : Form
             case Page.Step when Current.Kind == StepKind.Measure && measured:
                 Next();
                 break;
-            case Page.Step when Current.Kind == StepKind.Measure && measure is null && fanCheck is null && fanScale is null:
-                if (Current.Setting == VerifyPlan.FanCurve) StartFanCheck();
-                else if (Current.Setting == VerifyPlan.FanScale) StartFanScale();
-                else StartMeasure();
+            case Page.Step when Current.Kind == StepKind.Measure && measure is null:
+                StartMeasure();
                 break;
             case Page.Step when Current.Kind == StepKind.Change && !applied:
                 btnPrimary.Enabled = btnSkip.Enabled = false;
@@ -342,8 +319,6 @@ public sealed class VerifyForm : Form
         if (step.Kind == StepKind.Measure)
         {
             if (measure is not null) FinishMeasure("stopped by you");
-            else if (fanCheck is not null) FinishFanCheck("stopped by you");
-            else if (fanScale is not null) FinishFanScale("stopped by you");
             else { Record(step, StepAnswer.Skipped, "not run"); Next(); }
             return;
         }
@@ -455,202 +430,6 @@ public sealed class VerifyForm : Form
         else Show("");
     }
 
-    // ---- Fan-curve check -------------------------------------------------------------------------
-    // FanCurveCheck decides what to do next from the fan readings (polled here); every write goes through the
-    // session, and every way out puts the fans back (fan mode first, then the curves).
-
-    private void StartFanCheck()
-    {
-        SetButtons(primary: null, answers: false, skip: true, skipText: "Stop");
-        lblQuestion.Text = "Running. The fans will get loud.";
-        lblLive.Text = "Reading the fan mode…";
-        var step = Current;
-        app.VerifyRead("fanMode", mode =>
-        {
-            if (IsDisposed || page != Page.Step || Current != step) return;
-            fanCheck = new FanCurveCheck(FanCurveCheck.Candidates(mode ?? 0), DateTime.Now);
-            if (mode is int m) fanNotes = $"fan mode was 0x{m:X2}";
-            else HandleFan(fanCheck.Stop("couldn't read the fan mode"));
-        });
-    }
-
-    private void OnFanRpm(int? rpm)
-    {
-        if (IsDisposed || page != Page.Step || fanCheck is not { Now: not FanCurveCheck.Stage.Done } c) return;
-        var now = DateTime.Now;
-        var e = app.FailsafeEngaged ? c.Stop("the thermal failsafe engaged") : c.Sample(rpm, now);
-        if (c.Now != FanCurveCheck.Stage.Done) lblLive.Text = c.Progress(now);
-        HandleFan(e);
-    }
-
-    private void HandleFan(FanCheckEvent e)
-    {
-        if (fanCheck is not { } c) return;
-        switch (e)
-        {
-            case FanCheckEvent.TryCandidate:
-                var value = c.CandidateValue;
-                lblLive.Text = $"Trying {FanCurveCheck.Name(value)}…";
-                btnSkip.Enabled = false;
-                // The curves are raised every time (a no-op after the first): a candidate never runs on the old curve.
-                app.VerifyRun(s =>
-                {
-                    var raised = s.RaiseCurves();
-                    if (!raised.Ok) return raised;
-                    var mode = s.SetFanMode(value);
-                    return (mode.Ok, raised.Note + "; " + mode.Note);
-                }, (ok, note) =>
-                {
-                    if (IsDisposed) return;
-                    btnSkip.Enabled = true;
-                    fanNotes += (fanNotes == "" ? "" : "; ") + note;
-                    HandleFan(c.Applied(DateTime.Now, ok));
-                });
-                break;
-            case FanCheckEvent.PutModeBack:
-                lblLive.Text = "Putting the fan mode back…";
-                app.VerifyRun(s => s.PutFanModeBack(), (ok, note) =>
-                {
-                    if (IsDisposed) return;
-                    if (note != "") fanNotes += "; " + note;
-                    if (ok) c.ModeBack(DateTime.Now);
-                    else HandleFan(c.Stop("couldn't put the fan mode back"));
-                });
-                break;
-            case FanCheckEvent.Finished:
-                FinishFanCheck(null);
-                break;
-        }
-    }
-
-    private void FinishFanCheck(string? stoppedBy)
-    {
-        if (fanCheck is not { } c || measured || finishingFans) return;
-        finishingFans = true;
-        if (stoppedBy is not null) c.Stop(stoppedBy);
-        SetButtons(primary: null);
-        lblLive.Text = "Putting your fans back…";
-        var step = Current;
-        // Queued after any write still in flight, so it always runs last.
-        app.VerifyRun(s => s.PutFansBack(), (ok, note) =>
-        {
-            if (IsDisposed) return;
-            var (answer, summary) = c.Verdict();
-            Record(step, answer, string.Join("; ", new[] { summary, fanNotes, ok ? note : note + " (NOT put back)" }.Where(n => n != "")));
-            confirmedFanMode = c.Confirmed;
-            measured = true;
-            lblLive.ForeColor = answer == StepAnswer.Yes ? Theme.Accent : Theme.Warn;
-            lblLive.Text = answer switch
-            {
-                StepAnswer.Yes => $"Works: custom curves use {FanCurveCheck.Name(c.Confirmed!.Value)}.",
-                StepAnswer.No => "Neither setting sped the fans up.",
-                _ => $"Couldn't finish: {c.StopReason}.",
-            };
-            lblQuestion.Text = string.Join("\n", c.Tried.Select(t =>
-                $"{FanCurveCheck.Name(t.Value)}: {(t.PeakRpm is int peak ? $"{t.BeforeRpm:F0} → {peak} RPM" : "couldn't be written")}"))
-                + (ok ? "" : "\nFans NOT all put back: " + Trim(note));
-            SetButtons(primary: "Next");
-        });
-    }
-
-    // ---- Fan-scale measurement ---------------------------------------------------------------------
-    // FanCalibration decides what to do next from the fan readings (polled here): full speed first, then both curves
-    // flat at 100. Every way out puts the fans back.
-
-    private void StartFanScale()
-    {
-        SetButtons(primary: null, answers: false, skip: true, skipText: "Stop");
-        lblQuestion.Text = "Running. The fans will get loud.";
-        lblLive.Text = "Starting…";
-        var step = Current;
-        var mode = confirmedFanMode;
-        // Without the byte that switches custom curves on there is nothing to measure: say so before any noise.
-        app.VerifyRun(s => (s.ScaleCanRun(mode), s.ScaleReferenceIsBoost ? "boost" : "curve"), (ok, how) =>
-        {
-            if (IsDisposed || page != Page.Step || Current != step || fanScale is not null) return;
-            fanScale = new FanCalibration(DateTime.Now, how == "boost");
-            if (app.FailsafeEngaged || app.MaxCoolingOn) HandleScale(fanScale.Stop("the fans are already held at full speed (Max Cooling or the thermal failsafe)"));
-            else if (!ok) HandleScale(fanScale.Stop("the setting that switches custom fan curves on isn't known (the fan-curve step has to succeed first)"));
-        });
-    }
-
-    private void OnScaleRpm(int? rpm, int? cpuTemp, int? duty)
-    {
-        if (IsDisposed || page != Page.Step || fanScale is not { Now: not FanCalibration.Stage.Done } c) return;
-        var now = DateTime.Now;
-        var e = app.FailsafeEngaged ? c.Stop("the thermal failsafe engaged")
-            : app.MaxCoolingOn ? c.Stop("Max Cooling was switched on")
-            : c.Sample(rpm, cpuTemp, now, duty);
-        if (c.Now != FanCalibration.Stage.Done) lblLive.Text = c.Progress(now);
-        HandleScale(e);
-    }
-
-    private void HandleScale(FanScaleEvent e)
-    {
-        if (fanScale is not { } c) return;
-        var mode = confirmedFanMode;
-        switch (e)
-        {
-            case FanScaleEvent.ApplyReference:
-                lblLive.Text = "Fans to full speed…";
-                btnSkip.Enabled = false;
-                app.VerifyRun(s => s.ApplyScaleReference(mode), Wrote);
-                break;
-            case FanScaleEvent.ApplyFlat:
-                lblLive.Text = $"Full speed: {c.MaxRpm} RPM. Now curve value {FanCalibration.FlatValue}…";
-                btnSkip.Enabled = false;
-                app.VerifyRun(s => s.ApplyScaleFlat(mode, FanCalibration.FlatValue), Wrote);
-                break;
-            case FanScaleEvent.Finished:
-                FinishFanScale(null);
-                break;
-        }
-
-        void Wrote(bool ok, string note)
-        {
-            if (IsDisposed) return;
-            btnSkip.Enabled = true;
-            scaleNotes += (scaleNotes == "" ? "" : "; ") + note;
-            HandleScale(c.Applied(DateTime.Now, ok, ok ? null : Trim(note)));
-        }
-    }
-
-    private void FinishFanScale(string? stoppedBy)
-    {
-        if (fanScale is not { } c || measured || finishingScale) return;
-        finishingScale = true;
-        if (stoppedBy is not null) c.Stop(stoppedBy);
-        SetButtons(primary: null);
-        lblLive.Text = "Putting your fans back…";
-        var step = Current;
-        // Queued after any write still in flight, so it always runs last.
-        app.VerifyRun(s => s.PutFansBack(), (ok, note) =>
-        {
-            if (IsDisposed) return;
-            var (answer, summary) = c.Verdict();
-            // A model with a checked profile: the measurement should agree with it. If not, the report says so loudly.
-            var profileScale = app.ProfileFanScale;
-            var disagrees = c.Scale is int measuredScale && profileScale is int ps && ps != measuredScale;
-            if (disagrees) summary += $"; DIFFERS FROM THE PROFILE (0-{profileScale})";
-            Record(step, answer, string.Join("; ", new[] { summary, scaleNotes, ok ? note : note + " (NOT put back)" }.Where(n => n != "")));
-            if (c.MaxRpm is int top && c.StopReason is null) app.SaveFanCalibration(confirmedFanMode, c.Scale, top);
-            measured = true;
-            lblLive.ForeColor = answer == StepAnswer.Yes && !disagrees ? Theme.Accent : Theme.Warn;
-            lblLive.Text = answer switch
-            {
-                StepAnswer.Yes when disagrees => $"Measured 0–{c.Scale}, but this model's profile says 0–{profileScale}. Please send the report.",
-                StepAnswer.Yes => $"This laptop counts fan speed to {c.Scale}. Top speed {c.MaxRpm} RPM.",
-                StepAnswer.No when c.ScaleFromSpeeds == 150 => "Looks like 0–150, but the firmware's own reading doesn't confirm it. Fan curves stay off; please send the report.",
-                StepAnswer.No => "Couldn't tell the scale from these two speeds.",
-                _ => $"Couldn't finish: {c.StopReason}.",
-            };
-            lblQuestion.Text = (c.MaxRpm is int max ? $"Full speed: {max} RPM" : "")
-                + (c.MaxRpm is int m2 && c.FlatRpm is int flat ? $"\nCurve value {FanCalibration.FlatValue}: {flat} RPM ({flat * 100.0 / m2:F0} % of full speed)" : "")
-                + (ok ? "" : "\nFans NOT all put back: " + Trim(note));
-            SetButtons(primary: "Next");
-        });
-    }
-
     private void StopLoad()
     {
         app.VerifyLoad(false);
@@ -664,19 +443,7 @@ public sealed class VerifyForm : Form
     {
         if (polling || page != Page.Step || IsDisposed) return;
         var step = Current;
-        if (step.Kind == StepKind.Measure)
-        {
-            var checking = fanCheck is { Now: not FanCurveCheck.Stage.Done };
-            var scaling = fanScale is { Now: not FanCalibration.Stage.Done };
-            if (!checking && !scaling) return;
-            polling = true;
-            app.VerifyFanReading((rpm, temp, duty) =>
-            {
-                polling = false;
-                if (checking) OnFanRpm(rpm); else OnScaleRpm(rpm, temp, duty);
-            });
-            return;
-        }
+        if (step.Kind == StepKind.Measure) return; // the MSI level measurement takes its readings itself
         if (step.Kind == StepKind.Change && !applied) return;
         polling = true;
         if (step.Setting is null || FanStep(step))

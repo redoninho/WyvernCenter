@@ -9,9 +9,9 @@ public enum Turbo { Off, Efficient, Aggressive }
 public enum FirmwareLevel { SuperBattery, Normal, Extreme }
 
 /// <summary>
-/// Fan speeds inside the app (saved profiles, the curve editor, live readings) are on a 0–150 scale, 150 = full
-/// speed: the GF63's own EC scale. Other models count differently (the Thin 15 B12UCX uses 0–100), so values are
-/// converted where they meet the hardware, using the model profile's <see cref="CurveRules.MaxSpeed"/>.
+/// Fan speeds inside the app (saved profiles, the curve editor, live readings) are on MSI's 0–150 range, the one MSI's
+/// own software uses on every model. Every shipped profile uses it too, so nothing is converted today; the conversion
+/// (by the model profile's <see cref="CurveRules.MaxSpeed"/>) stays for a profile that ever needs another range.
 /// </summary>
 public static class FanPercent
 {

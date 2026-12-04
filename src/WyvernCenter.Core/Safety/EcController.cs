@@ -216,7 +216,12 @@ public sealed class EcController
         {
             if (include is not null && !include(name)) continue;
             if (!_profile!.Settings.TryGetValue(name, out var s) || s.ReadOnly || !s.Verified) continue;
-            results.Add(SetCore(name, (raw & s.Mask) >> s.Shift, restoring: true));
+            var original = (raw & s.Mask) >> s.Shift;
+            // A fan-curve point is only ever written within its range (the 7th point not at all where its byte holds
+            // something else). So an original or current byte outside it was never Wyvern's to put back: leave it.
+            if (s.Name.Contains("CurveSpeed") && s.Min is int lo && s.Max is int hi
+                && (original < lo || original > hi || TryGet(name) is not int now || now < lo || now > hi)) continue;
+            results.Add(SetCore(name, original, restoring: true));
         }
         _log.Append($"restore snapshot: {results.Count(r => r.Ok)}/{results.Count} ok");
         return results;

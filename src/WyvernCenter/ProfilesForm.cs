@@ -187,8 +187,10 @@ public sealed class ProfilesForm : Form, IFitsHeight
         editorsTop = R.Y;
         cpuEditor = R.Add(new CurveEditor { Title = "CPU fan", Accent = Theme.Cpu }, 260);
         gpuEditor = R.Add(new CurveEditor { Title = "GPU fan", Accent = Theme.Gpu }, 260);
-        cpuEditor.MaxRpm = gpuEditor.MaxRpm = app.FanMaxRpm; // once measured, the grid also reads in RPM
+        cpuEditor.RpmAt = app.FanRpmAt; // RPM as seen in use (the CPU fan's; the GPU fan's tachometer isn't learned)
         cpuEditor.CurveChanged += (_, _) => { var v = cpuEditor.Speeds; Edit(p => p.CpuCurve = v); };
+        cpuEditor.LockedClick += (_, _) => app.ShowVerify();
+        gpuEditor.LockedClick += (_, _) => app.ShowVerify();
         gpuEditor.CurveChanged += (_, _) => { var v = gpuEditor.Speeds; Edit(p => p.GpuCurve = v); };
         fanTools = R.Row(2, 30, _ => new RButton { Secondary = true, BorderColor = Theme.Gray });
         fanTools[0].Text = "Copy CPU curve to GPU";
@@ -353,7 +355,12 @@ public sealed class ProfilesForm : Form, IFitsHeight
         {
             if (!editor.IsDragging) editor.Speeds = curve;
             editor.Dimmed = readOnly || failsafeHolds || !fansWritable;
-            editor.OverlayText = failsafeHolds && fansWritable ? "Thermal failsafe: fans at maximum until it cools down."
+            // Locked: say why, and where it can be unlocked, right where the user tried.
+            editor.LockedClickable = readOnly && app.NeedsSetUp;
+            editor.OverlayText = readOnly && app.NeedsSetUp ? "Fan curves are locked until this laptop is set up. Click here to set it up (a few minutes)."
+                : readOnly && !app.IsAdmin ? "Fan curves are locked: Wyvern Center isn't running as administrator."
+                : readOnly ? "Fan curves are locked: changes can't be made on this laptop right now (see Settings → This laptop)."
+                : failsafeHolds && fansWritable ? "Thermal failsafe: fans at maximum until it cools down."
                 : !fansWritable ? "Fan curves can't be set on this model yet: the firmware controls the fans." : null;
         }
         foreach (var b in Controls.OfType<Panel>().SelectMany(x => x.Controls.OfType<RButton>())) b.Invalidate();

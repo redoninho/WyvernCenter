@@ -171,10 +171,11 @@ public class Wmi2Tests : IDisposable
         Assert.Equal(ModelSupport.Generic, m.Support);
         var p = m.Profile!;
         Assert.Equal(FirmwareInterface.Wmi2, p.Interface);
-        // Only the basics can change (behind the experimental opt-in); fans and sensors are read-only.
-        var writable = new[] { "shiftMode", "kbdBacklight", "coolerBoost", "chargeLimit" };
+        // Behind the experimental opt-in: the basics, and the fans the way MSI Center sets them; sensors are read-only.
+        var curves = new[] { "cpu", "gpu" }.SelectMany(side => Enumerable.Range(0, 7).Select(i => $"{side}CurveSpeed{i}"));
+        var writable = new[] { "shiftMode", "kbdBacklight", "coolerBoost", "chargeLimit", "fanMode" }.Concat(curves).ToList();
         Assert.All(p.Settings.Values, s => Assert.Equal(!writable.Contains(s.Name), s.ReadOnly));
-        Assert.All(writable.Where(n => n != "coolerBoost"), n => Assert.NotEmpty(p.Settings[n].ExpectValues!));
+        Assert.All(new[] { "shiftMode", "kbdBacklight", "chargeLimit", "fanMode" }, n => Assert.NotEmpty(p.Settings[n].ExpectValues!));
         Assert.All(p.Settings.Values, s => Assert.Equal(Route.Wmi2, s.Route));
         // The fixed WMI v2 addresses MSI Center uses (and msi-ec's G2 layouts).
         Assert.Equal(0xD2, p.Settings["shiftMode"].EcOffset);
@@ -235,7 +236,9 @@ public class Wmi2Tests : IDisposable
         // Wmi2Ec.WritesEnabled is off until AppController turns it on for a laptop it may change.
         var (ec, fw) = Controller(canWrite: true);
         fw.Ram[0xD2] = 0xC1;
-        Assert.False(ec.IsAvailable("fanMode"));
+        fw.Ram[0xD4] = 0x0D;
+        Assert.False(ec.Set("fanMode", 0x4D).Ok);
+        Assert.False(ec.Set("cpuCurveSpeed0", 50).Ok);
         Assert.False(ec.Set("shiftMode", 0xC4).Ok);
         ec.RestoreSnapshot();
         Assert.DoesNotContain(fw.Calls, c => c.Method.ToString().StartsWith("Set", StringComparison.Ordinal));

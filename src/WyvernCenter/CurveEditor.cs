@@ -5,9 +5,9 @@ using WyvernCenter.UI;
 namespace WyvernCenter;
 
 /// <summary>
-/// G-Helper-style fan curve: six points at the EC's fixed temperature thresholds (x), fan speed (y). Values are the
-/// EC's 0–150 scale; everything is shown as percent of full speed. Drag a point up or down; points to its right are
-/// raised so the curve never falls.
+/// G-Helper-style fan curve: six points at the EC's fixed temperature thresholds (x), fan speed (y). Values are
+/// MSI's 0–150 range (the same on every model); everything is shown as percent of it, plus the RPM Wyvern has seen a
+/// value give. Drag a point up or down; points to its right are raised so the curve never falls.
 /// </summary>
 public sealed class CurveEditor : Control
 {
@@ -26,19 +26,41 @@ public sealed class CurveEditor : Control
     public event EventHandler? CurveChanged;
 
     /// <summary>When true the curve is shown greyed out and can't be dragged (read-only, or the failsafe holds the fans).</summary>
-    public bool Dimmed { get => dimmed; set { dimmed = value; Invalidate(); } }
+    public bool Dimmed { get => dimmed; set { dimmed = value; UpdateCursor(); Invalidate(); } }
     private bool dimmed;
 
     /// <summary>Text drawn over a dimmed curve.</summary>
-    public string? OverlayText { get; set; }
+    public string? OverlayText { get => overlayText; set { overlayText = value; Invalidate(); } }
+    private string? overlayText;
+
+    /// <summary>A click on the dimmed curve does something (e.g. opens the set-up that unlocks it): raises <see cref="LockedClick"/>.</summary>
+    public bool LockedClickable { get => lockedClickable; set { lockedClickable = value; UpdateCursor(); } }
+    private bool lockedClickable;
+
+    /// <summary>The user clicked the curve while it was dimmed and <see cref="LockedClickable"/>.</summary>
+    public event EventHandler? LockedClick;
+
+    private void UpdateCursor() => Cursor = !dimmed || lockedClickable ? Cursors.Hand : Cursors.Default;
 
     /// <summary>Live position: current temperature (°C) and fan value (0–150). Null hides the marker.</summary>
     public (int Temp, int Fan)? Live { get => live; set { live = value; Invalidate(); } }
     private (int Temp, int Fan)? live;
 
-    /// <summary>The fan's measured top speed ("Verify my laptop"). When known, the right edge shows RPM for the grid lines.</summary>
-    public int? MaxRpm { get => maxRpm; set { maxRpm = value; Invalidate(); } }
-    private int? maxRpm;
+    /// <summary>
+    /// The CPU fan RPM a curve value gives, as Wyvern has seen it in use (null where it hasn't). Known values show on
+    /// the right edge at the grid lines, and on the point being dragged. Nothing is guessed beyond what was seen.
+    /// </summary>
+    public Func<int, int?>? RpmAt { get => rpmAt; set { rpmAt = value; Invalidate(); } }
+    private Func<int, int?>? rpmAt;
+
+    private static readonly int[] GridPercents = { 25, 50, 75, 100 };
+
+    private int? Rpm(int value) => rpmAt?.Invoke(value);
+
+    /// <summary>Some grid line has an RPM to show (then the right margin makes room for it).</summary>
+    private bool ShowsRpm => rpmAt is not null && GridPercents.Any(pct => Rpm(ValueAt(pct)) is not null);
+
+    private static int ValueAt(int percent) => (int)Math.Round(MaxSpeed * percent / 100.0);
 
     public CurveEditor()
     {
@@ -65,7 +87,7 @@ public sealed class CurveEditor : Control
         get
         {
             var px = Theme.Px(this);
-            int l = (int)(44 * px), t = (int)(26 * px), r = (int)((maxRpm is null ? 24 : 46) * px), b = (int)(26 * px);
+            int l = (int)(44 * px), t = (int)(26 * px), r = (int)((ShowsRpm ? 46 : 24) * px), b = (int)(26 * px);
             return new Rectangle(l, t, Width - l - r, Height - t - b);
         }
     }
@@ -92,14 +114,15 @@ public sealed class CurveEditor : Control
         using (var fore = new SolidBrush(ForeColor))
             g.DrawString(Title, title, fore, p.Left, 4 * px);
 
+        var showsRpm = ShowsRpm;
         for (var pct = 0; pct <= 100; pct += 25)
         {
             var y = p.Bottom - p.Height * (pct / 100f);
             g.DrawLine(grid, p.Left, y, p.Right, y);
             g.DrawString($"{pct}%", small, dim, 4 * px, y - 8 * px);
-            if (maxRpm is int top && pct > 0) g.DrawString($"{Math.Round(top * pct / 100.0 / 100) * 100:F0}", small, dim, p.Right + 5 * px, y - 8 * px);
+            if (showsRpm && pct > 0 && Rpm(ValueAt(pct)) is int rpm) g.DrawString($"{Math.Round(rpm / 100.0) * 100:F0}", small, dim, p.Right + 5 * px, y - 8 * px);
         }
-        if (maxRpm is not null) g.DrawString("RPM", small, dim, p.Right + 5 * px, p.Bottom - 8 * px);
+        if (showsRpm) g.DrawString("RPM", small, dim, p.Right + 5 * px, p.Bottom - 8 * px);
         for (var t = 0; t <= MaxTemp; t += 20)
         {
             var x = p.Left + p.Width * (t / (float)MaxTemp);
@@ -117,7 +140,10 @@ public sealed class CurveEditor : Control
         {
             var r = (i == drag ? 7 : 5) * px;
             g.FillEllipse(fill, pts[i].X - r, pts[i].Y - r, 2 * r, 2 * r);
-            if (!dimmed) g.DrawString($"{FanPercent.Of(speeds[i])}", small, fore2, pts[i].X - 8 * px, pts[i].Y - 20 * px);
+            if (dimmed) continue;
+            var text = i == drag && Rpm(speeds[i]) is int seen ? $"{FanPercent.Of(speeds[i])} · ≈{Math.Round(seen / 100.0) * 100:F0} RPM" : $"{FanPercent.Of(speeds[i])}";
+            var x = Math.Min(pts[i].X - 8 * px, p.Right - g.MeasureString(text, small).Width);
+            g.DrawString(text, small, fore2, x, pts[i].Y - 20 * px);
         }
 
         if (live is { } lv && lv.Temp > 0)
@@ -132,7 +158,7 @@ public sealed class CurveEditor : Control
             g.DrawString(label, small, dot, Math.Min(x + 6 * px, p.Right - g.MeasureString(label, small).Width), p.Top + 2 * px);
         }
 
-        if (dimmed && !string.IsNullOrEmpty(OverlayText))
+        if (dimmed && !string.IsNullOrEmpty(overlayText))
         {
             using var overlayFont = Theme.UiFont(9f, FontStyle.Bold);
             var size = g.MeasureString(OverlayText, overlayFont, (int)(p.Width - 20 * px));
@@ -145,7 +171,11 @@ public sealed class CurveEditor : Control
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
-        if (dimmed) return;
+        if (dimmed)
+        {
+            if (lockedClickable && e.Button == MouseButtons.Left) LockedClick?.Invoke(this, EventArgs.Empty);
+            return;
+        }
         var best = -1;
         var bestDist = float.MaxValue;
         for (var i = 0; i < 6; i++)

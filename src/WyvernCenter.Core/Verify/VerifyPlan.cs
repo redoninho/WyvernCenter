@@ -25,16 +25,9 @@ public sealed record VerifyResult(string Id, string Title, StepAnswer Answer, st
 public static class VerifyPlan
 {
     public const string MaxCooling = "maxCooling";
-    /// <summary>The fan-curve check step (WMI v2): fan mode plus both curves, measured by fan speed.</summary>
-    public const string FanCurve = "fanCurve";
-    /// <summary>The fan-scale measurement step: is full speed 100 or 150 on this laptop, and how fast is that.</summary>
-    public const string FanScale = "fanScale";
     /// <summary>Where a report can be posted instead of emailed (the "Support my laptop" form).</summary>
     public const string ReportIssueUrl = "https://github.com/redoninho/WyvernCenter/issues/new?template=new-model.yml";
 
-    public const int CurvePointCount = 6;
-    public static readonly IReadOnlyList<string> CurvePoints =
-        new[] { "cpu", "gpu" }.SelectMany(side => Enumerable.Range(0, CurvePointCount).Select(i => $"{side}CurveSpeed{i}")).ToList();
     /// <summary>Where testers send their report (shown at the end of the wizard).</summary>
     public const string ReportEmail = "info@noptic.net";
 
@@ -61,9 +54,6 @@ public static class VerifyPlan
         };
         bool Readable(string s) => ec.IsReadable(s);
         bool Testable(string s) => ec.IsTestable(s) && ec.IsReadable(s);
-        // A model whose profile already says how custom curves are switched on doesn't need that found out again.
-        var fanModeKnown = ec.IsAvailable("fanMode");
-        var fansTestable = Testable("fanMode") && CurvePoints.All(Testable);
 
         if (Readable("kbdBacklight"))
             steps.Add(new("kbdKey", StepKind.Observe, "Keyboard light key",
@@ -85,19 +75,9 @@ public static class VerifyPlan
                 $"current level, then {ModeMeasurement.PhaseSeconds} s in another, compares power and clock, and puts your level back. " +
                 "The fans may get louder.",
                 "Nothing to judge: Wyvern measures it. Click Run it.", "shiftMode"));
-        if (fansTestable && !fanModeKnown)
-            steps.Add(new("fanCurveCheck", StepKind.Measure, "Custom fan curves (measured)",
-                "Wyvern raises both fan curves to their own top speed and tries the setting that switches custom curves on " +
-                "(MSI Center's way first, then the other), watching whether the fans speed up. Then it puts your fans back. " +
-                "Best when the laptop is cool and quiet. Up to a minute; the fans get loud.",
-                "Nothing to judge: Wyvern measures it. Click Run it.", FanCurve));
-        // The fan's real top speed comes from Cooler Boost, or from the top of a curve Wyvern already knows the scale of.
-        if (fansTestable && ec.IsReadable("cpuFanTachLo") && (Testable("coolerBoost") || Features.FanCurveRules.Writable(ec.Profile)))
-            steps.Add(new("fanScale", StepKind.Measure, "Fan speed scale (measured)",
-                "MSI laptops count fan speed either to 100 or to 150, and Wyvern has to know which before it sets your own " +
-                "fan curves. It runs the fans at full speed, then at curve value 100, and compares the two speeds. " +
-                "Then it puts your fans back. Best when the laptop is cool. About a minute; the fans get loud.",
-                "Nothing to judge: Wyvern measures it. Click Run it.", FanScale));
+        // Fan curves need no step of their own: 0-150 on every laptop (MSI's own range), custom-curve mode 0x8D on WMI
+        // v1 (MSI's value) and 0x4D on WMI v2 (seen working on both testers' laptops), and Wyvern watches in normal use
+        // whether the firmware follows them (Features.FanObserver; the findings go into the report).
         if (Testable("coolerBoost"))
             steps.Add(new("boostChange", StepKind.Change, "Cooler Boost (test)",
                 "Wyvern will turn Cooler Boost on for a few seconds, then off again. The fans get loud.",

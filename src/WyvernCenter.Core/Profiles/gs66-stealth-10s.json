@@ -53,7 +53,7 @@
         "advanced": "0x8D"
       },
       "verified": true,
-      "note": "EC 0xF4: auto 0x0D, silent 0x1D, advanced 0x8D (msi-ec CONF_G1_3, same as the GF63). Written only if the current byte's low nibble is 0xD.",
+      "note": "EC 0xF4 (MSI_System[9]): auto 0x0D, silent 0x1D; custom curves 0x8D (bit 7 set, bit 6 clear), the value MSI's own software writes on every WMI v1 laptop (checked on a GF63 Thin 10SC). Written only if the current byte's low nibble is 0xD.",
       "expect": {
         "mask": "0x0F",
         "values": [
@@ -138,9 +138,10 @@
       "class": "Cpu",
       "index": 11,
       "mask": "0xFF",
+      "min": 0,
+      "max": 150,
       "verified": true,
-      "readOnly": true,
-      "note": "Read-only: this model's curve tops out at 0x64 (100), not the GF63's 150, so the speed scale is unconfirmed."
+      "note": "Fan speed CPU point 0: EC 0x72. 0-150 as in MSI's own software on every model (it writes MSI_CPU[11..16] the same way everywhere; above 100 a fan may or may not spin faster)."
     },
     "cpuCurveTemp1": {
       "route": "scm",
@@ -155,9 +156,10 @@
       "class": "Cpu",
       "index": 12,
       "mask": "0xFF",
+      "min": 0,
+      "max": 150,
       "verified": true,
-      "readOnly": true,
-      "note": "Read-only: this model's curve tops out at 0x64 (100), not the GF63's 150, so the speed scale is unconfirmed."
+      "note": "Fan speed CPU point 1: EC 0x73. 0-150 as in MSI's own software on every model (it writes MSI_CPU[11..16] the same way everywhere; above 100 a fan may or may not spin faster)."
     },
     "cpuCurveTemp2": {
       "route": "scm",
@@ -172,9 +174,10 @@
       "class": "Cpu",
       "index": 13,
       "mask": "0xFF",
+      "min": 0,
+      "max": 150,
       "verified": true,
-      "readOnly": true,
-      "note": "Read-only: this model's curve tops out at 0x64 (100), not the GF63's 150, so the speed scale is unconfirmed."
+      "note": "Fan speed CPU point 2: EC 0x74. 0-150 as in MSI's own software on every model (it writes MSI_CPU[11..16] the same way everywhere; above 100 a fan may or may not spin faster)."
     },
     "cpuCurveTemp3": {
       "route": "scm",
@@ -189,9 +192,10 @@
       "class": "Cpu",
       "index": 14,
       "mask": "0xFF",
+      "min": 0,
+      "max": 150,
       "verified": true,
-      "readOnly": true,
-      "note": "Read-only: this model's curve tops out at 0x64 (100), not the GF63's 150, so the speed scale is unconfirmed."
+      "note": "Fan speed CPU point 3: EC 0x75. 0-150 as in MSI's own software on every model (it writes MSI_CPU[11..16] the same way everywhere; above 100 a fan may or may not spin faster)."
     },
     "cpuCurveTemp4": {
       "route": "scm",
@@ -206,9 +210,10 @@
       "class": "Cpu",
       "index": 15,
       "mask": "0xFF",
+      "min": 0,
+      "max": 150,
       "verified": true,
-      "readOnly": true,
-      "note": "Read-only: this model's curve tops out at 0x64 (100), not the GF63's 150, so the speed scale is unconfirmed."
+      "note": "Fan speed CPU point 4: EC 0x76. 0-150 as in MSI's own software on every model (it writes MSI_CPU[11..16] the same way everywhere; above 100 a fan may or may not spin faster)."
     },
     "cpuCurveTemp5": {
       "route": "scm",
@@ -218,14 +223,34 @@
       "verified": true,
       "readOnly": true
     },
+    "cpuCurveTemp6": {
+      "route": "scm",
+      "class": "Cpu",
+      "index": 10,
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "CPU curve temperature threshold 6 (EC 0x6F): above it the firmware uses speed point 6. Read only."
+    },
     "cpuCurveSpeed5": {
       "route": "scm",
       "class": "Cpu",
       "index": 16,
       "mask": "0xFF",
+      "min": 0,
+      "max": 150,
       "verified": true,
-      "readOnly": true,
-      "note": "Read-only: this model's curve tops out at 0x64 (100), not the GF63's 150, so the speed scale is unconfirmed."
+      "note": "Fan speed CPU point 5: EC 0x77. 0-150 as in MSI's own software on every model (it writes MSI_CPU[11..16] the same way everywhere; above 100 a fan may or may not spin faster)."
+    },
+    "cpuCurveSpeed6": {
+      "route": "scm",
+      "class": "Cpu",
+      "index": 17,
+      "mask": "0xFF",
+      "min": 0,
+      "max": 150,
+      "verified": true,
+      "note": "The firmware's 7th speed point (EC 0x78), used above the last temperature threshold. MSI's software leaves it alone; Wyvern sets it to the hottest point of your curve (and to maximum in the thermal failsafe), so the curve also holds when the laptop is hottest."
     },
     "gpuCurveTemp0": {
       "route": "scm",
@@ -240,9 +265,10 @@
       "class": "Vga",
       "index": 11,
       "mask": "0xFF",
+      "min": 0,
+      "max": 150,
       "verified": true,
-      "readOnly": true,
-      "note": "Read-only: this model's curve tops out at 0x64 (100), not the GF63's 150, so the speed scale is unconfirmed."
+      "note": "Fan speed GPU point 0: EC 0x8A. 0-150 as in MSI's own software on every model (it writes MSI_VGA[11..16] the same way everywhere; above 100 a fan may or may not spin faster)."
     },
     "gpuCurveTemp1": {
       "route": "scm",
@@ -257,9 +283,10 @@
       "class": "Vga",
       "index": 12,
       "mask": "0xFF",
+      "min": 0,
+      "max": 150,
       "verified": true,
-      "readOnly": true,
-      "note": "Read-only: this model's curve tops out at 0x64 (100), not the GF63's 150, so the speed scale is unconfirmed."
+      "note": "Fan speed GPU point 1: EC 0x8B. 0-150 as in MSI's own software on every model (it writes MSI_VGA[11..16] the same way everywhere; above 100 a fan may or may not spin faster)."
     },
     "gpuCurveTemp2": {
       "route": "scm",
@@ -274,9 +301,10 @@
       "class": "Vga",
       "index": 13,
       "mask": "0xFF",
+      "min": 0,
+      "max": 150,
       "verified": true,
-      "readOnly": true,
-      "note": "Read-only: this model's curve tops out at 0x64 (100), not the GF63's 150, so the speed scale is unconfirmed."
+      "note": "Fan speed GPU point 2: EC 0x8C. 0-150 as in MSI's own software on every model (it writes MSI_VGA[11..16] the same way everywhere; above 100 a fan may or may not spin faster)."
     },
     "gpuCurveTemp3": {
       "route": "scm",
@@ -291,9 +319,10 @@
       "class": "Vga",
       "index": 14,
       "mask": "0xFF",
+      "min": 0,
+      "max": 150,
       "verified": true,
-      "readOnly": true,
-      "note": "Read-only: this model's curve tops out at 0x64 (100), not the GF63's 150, so the speed scale is unconfirmed."
+      "note": "Fan speed GPU point 3: EC 0x8D. 0-150 as in MSI's own software on every model (it writes MSI_VGA[11..16] the same way everywhere; above 100 a fan may or may not spin faster)."
     },
     "gpuCurveTemp4": {
       "route": "scm",
@@ -308,9 +337,10 @@
       "class": "Vga",
       "index": 15,
       "mask": "0xFF",
+      "min": 0,
+      "max": 150,
       "verified": true,
-      "readOnly": true,
-      "note": "Read-only: this model's curve tops out at 0x64 (100), not the GF63's 150, so the speed scale is unconfirmed."
+      "note": "Fan speed GPU point 4: EC 0x8E. 0-150 as in MSI's own software on every model (it writes MSI_VGA[11..16] the same way everywhere; above 100 a fan may or may not spin faster)."
     },
     "gpuCurveTemp5": {
       "route": "scm",
@@ -320,14 +350,34 @@
       "verified": true,
       "readOnly": true
     },
+    "gpuCurveTemp6": {
+      "route": "scm",
+      "class": "Vga",
+      "index": 10,
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "GPU curve temperature threshold 6 (EC 0x87): above it the firmware uses speed point 6. Read only."
+    },
     "gpuCurveSpeed5": {
       "route": "scm",
       "class": "Vga",
       "index": 16,
       "mask": "0xFF",
+      "min": 0,
+      "max": 150,
       "verified": true,
-      "readOnly": true,
-      "note": "Read-only: this model's curve tops out at 0x64 (100), not the GF63's 150, so the speed scale is unconfirmed."
+      "note": "Fan speed GPU point 5: EC 0x8F. 0-150 as in MSI's own software on every model (it writes MSI_VGA[11..16] the same way everywhere; above 100 a fan may or may not spin faster)."
+    },
+    "gpuCurveSpeed6": {
+      "route": "scm",
+      "class": "Vga",
+      "index": 17,
+      "mask": "0xFF",
+      "min": 0,
+      "max": 150,
+      "verified": true,
+      "note": "The firmware's 7th speed point (EC 0x90), used above the last temperature threshold. MSI's software leaves it alone; Wyvern sets it to the hottest point of your curve (and to maximum in the thermal failsafe), so the curve also holds when the laptop is hottest."
     },
     "chargeLimit": {
       "route": "bridge",

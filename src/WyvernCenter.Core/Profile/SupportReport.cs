@@ -28,7 +28,8 @@ public static class SupportReport
         IReadOnlyList<(string Name, string Status)> MsiServices,
         string? DsdtFile,
         Wmi2Dump? Wmi2 = null,
-        string? VerifyMarkdown = null);
+        string? VerifyMarkdown = null,
+        string? FansMarkdown = null);
 
     public static readonly IReadOnlyList<ScmClass> ClassesToDump =
         Enum.GetValues<ScmClass>().Where(c => c is not (ScmClass.MasterBattery or ScmClass.SlaveBattery)).ToList();
@@ -63,6 +64,7 @@ public static class SupportReport
         }
         if (i.Wmi2 is not null) sb.Append(i.Wmi2.ToMarkdown()).AppendLine();
         sb.AppendLine(i.VerifyMarkdown ?? "\"Verify my laptop\" hasn't been run yet (Settings → This laptop).");
+        if (i.FansMarkdown is not null) sb.AppendLine().Append(i.FansMarkdown).AppendLine();
         sb.AppendLine("To help confirm settings, also note what MSI Center's modes do on this laptop (see docs/adding-a-model.md).");
         return sb.ToString();
     }

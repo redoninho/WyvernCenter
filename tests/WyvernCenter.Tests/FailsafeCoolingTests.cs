@@ -193,7 +193,7 @@ public class CoolingHoldTests : IDisposable
     [Fact]
     public void NotAvailable_WhereFanCurvesCantBeWritten()
     {
-        var ec = new EcController(ProfileCatalog.Generic, new EcAccess(new FakeScm()), new SnapshotStore(Path.Combine(_dir, "g.json")),
+        var ec = new EcController(TestProfiles.WithReadOnlyCurves(ProfileCatalog.Generic), new EcAccess(new FakeScm()), new SnapshotStore(Path.Combine(_dir, "g.json")),
             new WriteLog(Path.Combine(_dir, "g.txt")), canWrite: true);
         Assert.False(new CoolingHold(new FailsafeCooling(ec)).Available);
     }

@@ -23,8 +23,14 @@ public sealed class AppSettings
     public bool RefreshAuto { get; set; }
     /// <summary>The EC firmware the user allowed experimental changes on (unconfirmed model); bound to that firmware.</summary>
     public string? ExperimentalFirmware { get; set; }
-    /// <summary>What "Verify my laptop" measured about this laptop's fans (custom fan mode, speed scale, top speed); bound to its firmware.</summary>
-    public WyvernCenter.Core.Verify.FanCalibrationData? FanCalibration { get; set; }
+    /// <summary>
+    /// What Wyvern learned about this laptop's fans in normal use (RPM per curve value, whether the firmware follows
+    /// the curve, per MSI level); bound to its firmware. Replaces 0.5.7's "FanCalibration" (an older settings file's
+    /// entry is ignored when read).
+    /// </summary>
+    public WyvernCenter.Core.Features.FanLearning? FanLearning { get; set; }
+    /// <summary>The one-time note about 0.5.8's fan-curve change (MSI's full range, the 7th point) was shown.</summary>
+    public bool FanRuleNoticeShown { get; set; }
     /// <summary>Battery charge limit through MSI's Dragon Center service (WMI v1 laptops): started only for the change.</summary>
     public bool UseMsiService { get; set; }
     /// <summary>The charge limit the user last set (put back at start-up if the laptop lost it, e.g. after a full power-off).</summary>

@@ -2,7 +2,7 @@
   "name": "MSI laptop (WMI v2, generic)",
   "generic": true,
   "interface": "wmi2",
-  "note": "Every 11th-gen+ MSI laptop without its own profile. Addresses are the fixed ones MSI Center itself uses on all WMI2 models and match msi-ec layouts G2_0-G2_10; a Thin 15 B12UCX owner confirmed them on hardware (2026-11). With the experimental option on, performance level, keyboard backlight, Cooler Boost and the charge limit can be changed (each checked against its current value first). Fan mode and fan curves stay read-only: the custom-curve value (0x4D or 0x8D) and the speed scale (100 or 150) differ per model.",
+  "note": "Every 11th-gen+ MSI laptop without its own profile. Addresses are the fixed ones MSI Center itself uses on all WMI2 models and match msi-ec layouts G2_0-G2_10; Thin 15 B12UCX and GP66 Leopard 11UH owners confirmed them on hardware (2026-11/12). With the experimental option on, performance level, keyboard backlight, Cooler Boost and the charge limit can be changed (each checked against its current value first). Fan curves too: 0-150 per point as in MSI Center on every model, custom-curve mode 0x4D (the fans followed it on a Thin 15 B12UCX and a GP66 Leopard 11UH, 2026-12).",
   "firmware": [],
   "msiServices": [
     "MSI Foundation Service",
@@ -49,8 +49,7 @@
       "values": {
         "auto": "0x0D",
         "silent": "0x1D",
-        "advanced": "0x8D",
-        "advancedMsi": "0x4D"
+        "advanced": "0x4D"
       },
       "expect": {
         "mask": "0x0F",
@@ -58,10 +57,8 @@
           "0x0D"
         ]
       },
-      "verified": false,
-      "readOnly": true,
-      "note": "EC 0xD4 (WMI1: 0xF4). auto 0x0D / silent 0x1D per msi-ec. A custom curve is bit 7 per msi-ec (advanced, 0x8D) but bit 6 with bit 7 clear in MSI Center's own code (advancedMsi, 0x4D). The wizard's fan-curve check finds out which one this laptop follows; the app only uses 'advanced' once a model is verified.",
-      "testable": true
+      "verified": true,
+      "note": "EC 0xD4: auto 0x0D, silent 0x1D; custom curves 0x4D (bit 6 set, bit 7 clear): MSI Center's 2022 fan module writes it, YAMDCC's EC notes call it required, and the fans followed it on a Thin 15 B12UCX and a GP66 Leopard 11UH. (MSI Center's 2026 module writes 0x8D instead, bit 7; the firmware accepts both. Back to auto is always the whole byte 0x0D.) Written only if the current byte's low nibble is 0xD."
     },
     "kbdBacklight": {
       "route": "wmi2",
@@ -117,7 +114,7 @@
       "route": "wmi2",
       "offset": "0x71",
       "mask": "0xFF",
-      "verified": false,
+      "verified": true,
       "readOnly": true,
       "note": "EC 0x71 fan duty, same as WMI1 (msi-ec G2 rt_fan_speed)."
     },
@@ -133,7 +130,7 @@
       "route": "wmi2",
       "offset": "0x89",
       "mask": "0xFF",
-      "verified": false,
+      "verified": true,
       "readOnly": true,
       "note": "EC 0x89 fan duty, same as WMI1."
     },
@@ -189,7 +186,7 @@
       "route": "wmi2",
       "offset": "0x69",
       "mask": "0xFF",
-      "verified": false,
+      "verified": true,
       "readOnly": true,
       "note": "CPU curve temperature: EC 0x69-0x6E as on WMI1 (unconfirmed on WMI2)."
     },
@@ -203,16 +200,14 @@
       "mask": "0xFF",
       "min": 0,
       "max": 150,
-      "verified": false,
-      "readOnly": true,
-      "testable": true,
-      "note": "CPU curve speed point 0: Get_Fan(1) byte 1, written with Set_Fan(1) like MSI Center (the EC address stays hidden). Unconfirmed until a tester's fan-curve check passes."
+      "verified": true,
+      "note": "CPU curve speed point 0: Get_Fan(1) byte 1, written with Set_Fan(1) like MSI Center (the EC address stays hidden). 0-150 as in MSI's own software on every model."
     },
     "gpuCurveTemp0": {
       "route": "wmi2",
       "offset": "0x81",
       "mask": "0xFF",
-      "verified": false,
+      "verified": true,
       "readOnly": true,
       "note": "GPU curve temperature: EC 0x81-0x86 as on WMI1 (unconfirmed on WMI2)."
     },
@@ -226,16 +221,14 @@
       "mask": "0xFF",
       "min": 0,
       "max": 150,
-      "verified": false,
-      "readOnly": true,
-      "testable": true,
-      "note": "GPU curve speed point 0: Get_Fan(2) byte 1, written with Set_Fan(2) like MSI Center (the EC address stays hidden). Unconfirmed until a tester's fan-curve check passes."
+      "verified": true,
+      "note": "GPU curve speed point 0: Get_Fan(2) byte 1, written with Set_Fan(2) like MSI Center (the EC address stays hidden). 0-150 as in MSI's own software on every model."
     },
     "cpuCurveTemp1": {
       "route": "wmi2",
       "offset": "0x6A",
       "mask": "0xFF",
-      "verified": false,
+      "verified": true,
       "readOnly": true,
       "note": "CPU curve temperature: EC 0x69-0x6E as on WMI1 (unconfirmed on WMI2)."
     },
@@ -249,16 +242,14 @@
       "mask": "0xFF",
       "min": 0,
       "max": 150,
-      "verified": false,
-      "readOnly": true,
-      "testable": true,
-      "note": "CPU curve speed point 1: Get_Fan(1) byte 2, written with Set_Fan(1) like MSI Center (the EC address stays hidden). Unconfirmed until a tester's fan-curve check passes."
+      "verified": true,
+      "note": "CPU curve speed point 1: Get_Fan(1) byte 2, written with Set_Fan(1) like MSI Center (the EC address stays hidden). 0-150 as in MSI's own software on every model."
     },
     "gpuCurveTemp1": {
       "route": "wmi2",
       "offset": "0x82",
       "mask": "0xFF",
-      "verified": false,
+      "verified": true,
       "readOnly": true,
       "note": "GPU curve temperature: EC 0x81-0x86 as on WMI1 (unconfirmed on WMI2)."
     },
@@ -272,16 +263,14 @@
       "mask": "0xFF",
       "min": 0,
       "max": 150,
-      "verified": false,
-      "readOnly": true,
-      "testable": true,
-      "note": "GPU curve speed point 1: Get_Fan(2) byte 2, written with Set_Fan(2) like MSI Center (the EC address stays hidden). Unconfirmed until a tester's fan-curve check passes."
+      "verified": true,
+      "note": "GPU curve speed point 1: Get_Fan(2) byte 2, written with Set_Fan(2) like MSI Center (the EC address stays hidden). 0-150 as in MSI's own software on every model."
     },
     "cpuCurveTemp2": {
       "route": "wmi2",
       "offset": "0x6B",
       "mask": "0xFF",
-      "verified": false,
+      "verified": true,
       "readOnly": true,
       "note": "CPU curve temperature: EC 0x69-0x6E as on WMI1 (unconfirmed on WMI2)."
     },
@@ -295,16 +284,14 @@
       "mask": "0xFF",
       "min": 0,
       "max": 150,
-      "verified": false,
-      "readOnly": true,
-      "testable": true,
-      "note": "CPU curve speed point 2: Get_Fan(1) byte 3, written with Set_Fan(1) like MSI Center (the EC address stays hidden). Unconfirmed until a tester's fan-curve check passes."
+      "verified": true,
+      "note": "CPU curve speed point 2: Get_Fan(1) byte 3, written with Set_Fan(1) like MSI Center (the EC address stays hidden). 0-150 as in MSI's own software on every model."
     },
     "gpuCurveTemp2": {
       "route": "wmi2",
       "offset": "0x83",
       "mask": "0xFF",
-      "verified": false,
+      "verified": true,
       "readOnly": true,
       "note": "GPU curve temperature: EC 0x81-0x86 as on WMI1 (unconfirmed on WMI2)."
     },
@@ -318,16 +305,14 @@
       "mask": "0xFF",
       "min": 0,
       "max": 150,
-      "verified": false,
-      "readOnly": true,
-      "testable": true,
-      "note": "GPU curve speed point 2: Get_Fan(2) byte 3, written with Set_Fan(2) like MSI Center (the EC address stays hidden). Unconfirmed until a tester's fan-curve check passes."
+      "verified": true,
+      "note": "GPU curve speed point 2: Get_Fan(2) byte 3, written with Set_Fan(2) like MSI Center (the EC address stays hidden). 0-150 as in MSI's own software on every model."
     },
     "cpuCurveTemp3": {
       "route": "wmi2",
       "offset": "0x6C",
       "mask": "0xFF",
-      "verified": false,
+      "verified": true,
       "readOnly": true,
       "note": "CPU curve temperature: EC 0x69-0x6E as on WMI1 (unconfirmed on WMI2)."
     },
@@ -341,16 +326,14 @@
       "mask": "0xFF",
       "min": 0,
       "max": 150,
-      "verified": false,
-      "readOnly": true,
-      "testable": true,
-      "note": "CPU curve speed point 3: Get_Fan(1) byte 4, written with Set_Fan(1) like MSI Center (the EC address stays hidden). Unconfirmed until a tester's fan-curve check passes."
+      "verified": true,
+      "note": "CPU curve speed point 3: Get_Fan(1) byte 4, written with Set_Fan(1) like MSI Center (the EC address stays hidden). 0-150 as in MSI's own software on every model."
     },
     "gpuCurveTemp3": {
       "route": "wmi2",
       "offset": "0x84",
       "mask": "0xFF",
-      "verified": false,
+      "verified": true,
       "readOnly": true,
       "note": "GPU curve temperature: EC 0x81-0x86 as on WMI1 (unconfirmed on WMI2)."
     },
@@ -364,16 +347,14 @@
       "mask": "0xFF",
       "min": 0,
       "max": 150,
-      "verified": false,
-      "readOnly": true,
-      "testable": true,
-      "note": "GPU curve speed point 3: Get_Fan(2) byte 4, written with Set_Fan(2) like MSI Center (the EC address stays hidden). Unconfirmed until a tester's fan-curve check passes."
+      "verified": true,
+      "note": "GPU curve speed point 3: Get_Fan(2) byte 4, written with Set_Fan(2) like MSI Center (the EC address stays hidden). 0-150 as in MSI's own software on every model."
     },
     "cpuCurveTemp4": {
       "route": "wmi2",
       "offset": "0x6D",
       "mask": "0xFF",
-      "verified": false,
+      "verified": true,
       "readOnly": true,
       "note": "CPU curve temperature: EC 0x69-0x6E as on WMI1 (unconfirmed on WMI2)."
     },
@@ -387,16 +368,14 @@
       "mask": "0xFF",
       "min": 0,
       "max": 150,
-      "verified": false,
-      "readOnly": true,
-      "testable": true,
-      "note": "CPU curve speed point 4: Get_Fan(1) byte 5, written with Set_Fan(1) like MSI Center (the EC address stays hidden). Unconfirmed until a tester's fan-curve check passes."
+      "verified": true,
+      "note": "CPU curve speed point 4: Get_Fan(1) byte 5, written with Set_Fan(1) like MSI Center (the EC address stays hidden). 0-150 as in MSI's own software on every model."
     },
     "gpuCurveTemp4": {
       "route": "wmi2",
       "offset": "0x85",
       "mask": "0xFF",
-      "verified": false,
+      "verified": true,
       "readOnly": true,
       "note": "GPU curve temperature: EC 0x81-0x86 as on WMI1 (unconfirmed on WMI2)."
     },
@@ -410,18 +389,24 @@
       "mask": "0xFF",
       "min": 0,
       "max": 150,
-      "verified": false,
-      "readOnly": true,
-      "testable": true,
-      "note": "GPU curve speed point 4: Get_Fan(2) byte 5, written with Set_Fan(2) like MSI Center (the EC address stays hidden). Unconfirmed until a tester's fan-curve check passes."
+      "verified": true,
+      "note": "GPU curve speed point 4: Get_Fan(2) byte 5, written with Set_Fan(2) like MSI Center (the EC address stays hidden). 0-150 as in MSI's own software on every model."
     },
     "cpuCurveTemp5": {
       "route": "wmi2",
       "offset": "0x6E",
       "mask": "0xFF",
-      "verified": false,
+      "verified": true,
       "readOnly": true,
       "note": "CPU curve temperature: EC 0x69-0x6E as on WMI1 (unconfirmed on WMI2)."
+    },
+    "cpuCurveTemp6": {
+      "route": "wmi2",
+      "offset": "0x6F",
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "CPU curve temperature threshold 6 (EC 0x6F): above it the firmware uses speed point 6. Read only."
     },
     "cpuCurveSpeed5": {
       "route": "wmi2",
@@ -433,18 +418,37 @@
       "mask": "0xFF",
       "min": 0,
       "max": 150,
-      "verified": false,
-      "readOnly": true,
-      "testable": true,
-      "note": "CPU curve speed point 5: Get_Fan(1) byte 6, written with Set_Fan(1) like MSI Center (the EC address stays hidden). Unconfirmed until a tester's fan-curve check passes."
+      "verified": true,
+      "note": "CPU curve speed point 5: Get_Fan(1) byte 6, written with Set_Fan(1) like MSI Center (the EC address stays hidden). 0-150 as in MSI's own software on every model."
+    },
+    "cpuCurveSpeed6": {
+      "route": "wmi2",
+      "block": {
+        "method": "GetFan",
+        "parameter": 1,
+        "byte": 7
+      },
+      "mask": "0xFF",
+      "min": 0,
+      "max": 150,
+      "verified": true,
+      "note": "The firmware's 7th speed point (EC 0x78), used above the last temperature threshold. MSI's software leaves it alone; Wyvern sets it to the hottest point of your curve (and to maximum in the thermal failsafe), so the curve also holds when the laptop is hottest."
     },
     "gpuCurveTemp5": {
       "route": "wmi2",
       "offset": "0x86",
       "mask": "0xFF",
-      "verified": false,
+      "verified": true,
       "readOnly": true,
       "note": "GPU curve temperature: EC 0x81-0x86 as on WMI1 (unconfirmed on WMI2)."
+    },
+    "gpuCurveTemp6": {
+      "route": "wmi2",
+      "offset": "0x87",
+      "mask": "0xFF",
+      "verified": true,
+      "readOnly": true,
+      "note": "GPU curve temperature threshold 6 (EC 0x87): above it the firmware uses speed point 6. Read only."
     },
     "gpuCurveSpeed5": {
       "route": "wmi2",
@@ -456,10 +460,21 @@
       "mask": "0xFF",
       "min": 0,
       "max": 150,
-      "verified": false,
-      "readOnly": true,
-      "testable": true,
-      "note": "GPU curve speed point 5: Get_Fan(2) byte 6, written with Set_Fan(2) like MSI Center (the EC address stays hidden). Unconfirmed until a tester's fan-curve check passes."
+      "verified": true,
+      "note": "GPU curve speed point 5: Get_Fan(2) byte 6, written with Set_Fan(2) like MSI Center (the EC address stays hidden). 0-150 as in MSI's own software on every model."
+    },
+    "gpuCurveSpeed6": {
+      "route": "wmi2",
+      "block": {
+        "method": "GetFan",
+        "parameter": 2,
+        "byte": 7
+      },
+      "mask": "0xFF",
+      "min": 0,
+      "max": 150,
+      "verified": true,
+      "note": "The firmware's 7th speed point (EC 0x90), used above the last temperature threshold. MSI's software leaves it alone; Wyvern sets it to the hottest point of your curve (and to maximum in the thermal failsafe), so the curve also holds when the laptop is hottest."
     }
   }
 }

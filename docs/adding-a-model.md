@@ -100,15 +100,23 @@ The fields:
 - **`readOnly: true`**: a sensor. It is never written.
 - **`expect`** (optional): `{ "mask": "0xFF", "values": [...] }`. The current byte, masked, must be one of these
   values before a write. The generic profile uses this to refuse writing a register that isn't what it expects.
-- **`curve.maxSpeed`**: full fan speed on this model's scale. It is 150 on the GF63 and 100 on the Thin 15 B12UCX.
-  Profiles and the curve editor always work on a 0–150 scale; Wyvern converts to the model's scale when it writes.
-  To tell which a model uses, compare the fan duty byte (`0x71`) with the RPM at that moment and the RPM in Cooler Boost.
+- **Fan curves follow MSI's own rule on every model**, so copy them as they are:
+  - `curve`: `{ "minSpeed": 0, "maxSpeed": 150, "floorAtIndex": 5, "floorSpeed": 100 }`. 0–150 is the range MSI's
+    own software offers on every model; on some fans values above 100 add no speed, which is harmless.
+  - `fanMode` `advanced`: `0x8D` on 10th gen and older (bit 7 set, bit 6 clear; MSI's own value), `0x4D` on 11th
+    gen and later (bit 6 set, bit 7 clear; MSI Center's 2022 value, seen working on two testers' laptops; its 2026
+    module writes `0x8D`, which the firmware also accepts). See `docs/research/msi-fan-curves-rea.md`.
+  - Seven speed points per fan, `cpuCurveSpeed0`–`6` / `gpuCurveSpeed0`–`6` (EC `0x72`–`0x78` / `0x8A`–`0x90`;
+    SCM0 index 11–17; WMI v2 `Get_Fan` bytes 1–7), and seven thresholds `cpuCurveTemp0`–`6` (EC `0x69`–`0x6F` /
+    `0x81`–`0x87`; SCM0 index 4–10), read only. Point 6 is the firmware's own top point, used above the last
+    threshold: Wyvern sets it to the hottest point of the user's curve (and to maximum in the thermal failsafe).
+  - In normal use Wyvern checks that the firmware runs a point of the curve (EC `0x71` is the point in use) and
+    learns the RPM each value gives; both go into the support report ("Fans in normal use").
 - **11th gen and later (`"interface": "wmi2"`)**: copy
   [`thin-15-b12ucx.json`](../src/WyvernCenter.Core/Profiles/thin-15-b12ucx.json) instead. Settings use
-  `"route": "wmi2"` with an EC `offset`, or a `block` for fan-curve points. The owner's "Verify my laptop" run tells
-  you which settings work and which custom fan mode (`0x4D` or `0x8D`) the model follows.
+  `"route": "wmi2"` with an EC `offset`, or a `block` for fan-curve points.
 - **Setting names:** the app looks settings up by name. Keep the names used in the GF63 file: `shiftMode`,
-  `fanMode`, `kbdBacklight`, `cpuTemp`, `cpuCurveSpeed0`–`5`, `coolerBoost`, `chargeLimit` and so on.
+  `fanMode`, `kbdBacklight`, `cpuTemp`, `cpuCurveSpeed0`–`6`, `coolerBoost`, `chargeLimit` and so on.
 
 ### 4. Test
 

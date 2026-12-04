@@ -72,7 +72,7 @@ public sealed class FailsafeCooling
             return results;
         }
         var fanAdvanced = FanValue("advanced") is int adv && _ec.TryGet("fanMode") == adv;
-        var allMax = Sides.All(side => Enumerable.Range(0, FanCurveRules.Points).All(i => _ec.TryGet($"{side}CurveSpeed{i}") == Max));
+        var allMax = Sides.All(side => Enumerable.Range(0, PointsOf(side)).All(i => _ec.TryGet($"{side}CurveSpeed{i}") == Max));
         if (!fanAdvanced || !allMax) results.AddRange(MaxCurve());
         return results;
     }
@@ -146,20 +146,28 @@ public sealed class FailsafeCooling
         return Array.Empty<SetResult>();
     }
 
-    /// <summary>Every point to max (continuing past failures), then advanced mode so the EC uses it.</summary>
+    /// <summary>
+    /// Every point to max (continuing past failures), hottest first, then advanced mode so the EC uses it. The
+    /// firmware's 7th point too where it can be set: it is the one in use above the firmware's last threshold (80-88 °C
+    /// on the laptops seen), so also where the failsafe engages (95 °C). From 100 °C the firmware has one more byte of
+    /// its own (EC 0x79) that neither MSI's software nor Wyvern sets; there the CPU's own protection limits it.
+    /// </summary>
     private IReadOnlyList<SetResult> MaxCurve()
     {
         var results = new List<SetResult>();
         foreach (var side in Sides)
-            for (var i = 0; i < FanCurveRules.Points; i++)
+            for (var i = PointsOf(side) - 1; i >= 0; i--)
                 results.Add(_ec.Set($"{side}CurveSpeed{i}", Max));
         if (FanValue("advanced") is int adv) results.Add(_ec.Set("fanMode", adv));
         return results;
     }
 
+    /// <summary>Six points, or seven where the firmware's 7th point can be used.</summary>
+    private int PointsOf(string side) => FanCurveRules.TopPointUsable(_ec, side) ? FanCurveRules.Points + 1 : FanCurveRules.Points;
+
     private int[]? ReadCurve(string side)
     {
-        var values = Enumerable.Range(0, FanCurveRules.Points).Select(i => _ec.TryGet($"{side}CurveSpeed{i}")).ToArray();
+        var values = Enumerable.Range(0, PointsOf(side)).Select(i => _ec.TryGet($"{side}CurveSpeed{i}")).ToArray();
         return values.All(v => v is not null) ? values.Select(v => v!.Value).ToArray() : null;
     }
 

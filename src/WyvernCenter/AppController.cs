@@ -21,7 +21,7 @@ public readonly record struct Sensors(int? CpuTemp, int? CpuFan, int? GpuTemp, i
 /// </summary>
 public sealed class AppController : ApplicationContext
 {
-    public const string Version = "0.5.7";
+    public const string Version = "0.5.8";
 
     public AppSettings Settings { get; }
     public EcController Ec { get; }
@@ -154,27 +154,23 @@ public sealed class AppController : ApplicationContext
         {
             var match = ProfileCatalog.Resolve(WyvernCenter.Core.Profile.FirmwareId.Version(FirmwareId), Interface);
             (profile, Support) = (match.Profile, match.Support);
-            // What this laptop measured about its own fans in "Verify my laptop" (kept per firmware). On a laptop
-            // without a profile it switches custom fan curves on; the experimental opt-in still decides about writing.
-            if (Settings.FanCalibration is { } cal && cal.Firmware == FirmwareId)
-            {
-                FanCalibration = cal;
-                if (Support == ModelSupport.Generic && profile is not null && cal.UnlocksCurves)
-                    profile = ProfileCatalog.WithFanCalibration(profile, cal.FanMode!.Value, cal.Scale!.Value);
-            }
         }
         else Status = IsAdmin ? "MSI firmware interface not found" + (notFound is null ? "." : ": " + notFound) : "Run as administrator to control the laptop.";
         scmTransport = scm;
+        // What earlier runs learned about this laptop's fans (kept per firmware: another firmware may behave otherwise).
+        fanObserver = new FanObserver(Settings.FanLearning is { } learned && learned.Firmware == FirmwareId
+            ? learned : new FanLearning { Firmware = FirmwareId });
         // Changes on an unconfirmed model only after the user allowed them for this exact firmware.
         ExperimentalOn = Support is ModelSupport.SameBoard or ModelSupport.Generic && FirmwareId != ""
             && Settings.ExperimentalFirmware == FirmwareId;
         if (storageWarning is not null) Status = storageWarning;
+        else if (!FirmwareWritable)
+            Status = $"This laptop uses MSI's firmware interface v{wmi2!.Major}, which Wyvern hasn't checked yet: monitoring only. Sending a report helps add it.";
         if (Status == "")
             Status = Support switch
             {
                 ModelSupport.SameBoard when ExperimentalOn => $"Experimental: firmware {FirmwareId} isn't confirmed yet; changes are allowed.",
-                ModelSupport.Generic when ExperimentalOn && FanCurveRules.Writable(profile) => "Set up on this laptop: changes are allowed, fan curves use the values it measured.",
-                ModelSupport.Generic when ExperimentalOn => "Experimental: generic MSI support; changes are allowed (no fan curves).",
+                ModelSupport.Generic when ExperimentalOn => "Set up on this laptop: changes are allowed (generic MSI support).",
                 ModelSupport.SameBoard => $"Firmware {FirmwareId} isn't confirmed yet: monitoring only (Settings → This laptop).",
                 ModelSupport.Generic => "This MSI model has no profile yet: monitoring only (Settings → This laptop).",
                 _ => "",
@@ -193,7 +189,7 @@ public sealed class AppController : ApplicationContext
             bridge = new WyvernCenter.Core.Bridge.MsiServiceBridge(log.Append,
                 SecureStorage.Ready ? Path.Combine(AppSettings.Dir, "msi-service-revert.txt") : null) { Enabled = Settings.UseMsiService };
         Ec = new EcController(profile, new EcAccess(scm, wmi2, bridge), new SnapshotStore(Path.Combine(AppSettings.Dir, "snapshot.json")), log,
-            canWrite: IsAdmin && SecureStorage.Ready && (Support == ModelSupport.Supported || ExperimentalOn),
+            canWrite: IsAdmin && SecureStorage.Ready && (Support == ModelSupport.Supported || ExperimentalOn) && FirmwareWritable,
             canTest: IsAdmin && SecureStorage.Ready);
         // WMI v2 writes are on only where the controller may write at all (and inside the wizard's test session).
         if (wmi2 is not null) wmi2.WritesEnabled = !Ec.ReadOnlyMode;
@@ -271,6 +267,18 @@ public sealed class AppController : ApplicationContext
             {
                 balloonIsSetUp = true;
                 tray.ShowBalloonTip(10000, "Wyvern Center needs a quick set-up", "This laptop model isn't set up yet, so nothing can be changed. Click here: it takes a few minutes.", ToolTipIcon.Info);
+            });
+        // Once, after updating to the version with MSI's fan-curve rule on every model: say what changed, where curves run.
+        if (!demo && !Settings.FanRuleNoticeShown && !Ec.ReadOnlyMode && FanCurveRules.Writable(Ec.Profile))
+            Post(() =>
+            {
+                Settings.FanRuleNoticeShown = true;
+                Settings.Save();
+                balloonIsUpdate = balloonIsSetUp = false;
+                tray.ShowBalloonTip(10000, "Fan curves",
+                    "Wyvern now sets your profile's fan curve on this laptop, across MSI's full range (0-150), and also above the " +
+                    "firmware's last temperature step. Change it in Edit profile; Restore original settings puts the laptop's own back.",
+                    ToolTipIcon.Info);
             });
         if (CanUpdate)
         {
@@ -1166,55 +1174,93 @@ public sealed class AppController : ApplicationContext
         }
     }
 
-    // ---- What this laptop measured about its fans ------------------------------------------------
+    // ---- What Wyvern learns about the fans in normal use -----------------------------------------
 
-    /// <summary>The fan measurement for this firmware (null until "Verify my laptop" has measured it).</summary>
-    public FanCalibrationData? FanCalibration { get; private set; }
+    private readonly FanObserver fanObserver;
+    private int fanCheckTick;
+    private DateTime fanLearningSaved = DateTime.Now;
 
-    /// <summary>The fan's top speed, for showing curve points in RPM; null until measured.</summary>
-    public int? FanMaxRpm => FanCalibration?.MaxRpm;
+    /// <summary>The CPU fan RPM a curve value gives on this laptop, from what was seen in use; null where nothing was seen.</summary>
+    public int? FanRpmAt(int value) => fanObserver.RpmAt(value);
+
+    /// <summary>
+    /// Failsafe timer thread, after each tick and outside its lock: learns the RPM each curve value gives (also before
+    /// control is switched on: it only reads, and that's when a report needs it most). Every sixth tick (30 s), while a
+    /// custom curve is in use and nothing holds the fans at maximum, checks the firmware runs a point of it
+    /// (FanObserver.Classify); that check reads the curve under the failsafe lock, so never half-way through a write.
+    /// </summary>
+    /// <param name="s">The failsafe's own readings; null in read-only mode (then read here).</param>
+    private void ObserveFans(Sensors? s)
+    {
+        if (FirmwareId == "" || !IsAdmin) return;
+        int? temp = s is { } read ? read.CpuTemp : Ec.TryGet("cpuTemp"), live = s is { } read2 ? read2.CpuFan : Ec.TryGet("cpuFan");
+        var level = Ec.TryGet("shiftMode");
+        var boost = Ec.IsReadable("coolerBoost") && Ec.TryGet("coolerBoost") == 1;
+        var rpm = FanRpm.FromTach(Ec.TryGet("cpuFanTachLo"), Ec.TryGet("cpuFanTachHi"));
+        fanObserver.ObserveRpm(DateTime.Now, level, live, rpm, boost);
+        if (++fanCheckTick % 6 == 0 && !Ec.ReadOnlyMode && level is int l && temp is int t and > 0 && live is int v
+            && Ec.Profile?.Settings.GetValueOrDefault("fanMode")?.Values?.GetValueOrDefault("advanced") is int advanced and > 0)
+            lock (failsafeLock)
+            {
+                // Max Cooling or the failsafe hold every point at maximum: that says nothing about the user's curve.
+                if (!coolingHold.Active && Ec.TryGet("fanMode") == advanced)
+                {
+                    var thresholds = Enumerable.Range(1, FanCurveRules.Points).Select(i => Ec.TryGet($"cpuCurveTemp{i}")).ToList();
+                    var curve = Enumerable.Range(0, FanCurveRules.Points + 1).Select(i => Ec.TryGet($"cpuCurveSpeed{i}")).ToList();
+                    if (thresholds.All(x => x is not null) && curve.All(x => x is not null)
+                        && FanObserver.Classify(t, v, thresholds.Select(x => x!.Value).ToList(), curve.Select(x => x!.Value).ToList()) is { } result)
+                        fanObserver.Record(l, result);
+                }
+            }
+        if (fanObserver.Dirty && DateTime.Now - fanLearningSaved > TimeSpan.FromMinutes(15)) SaveFanLearning();
+    }
+
+    /// <summary>Any thread: keeps what was learned (the settings file is written on the UI thread).</summary>
+    private void SaveFanLearning()
+    {
+        fanLearningSaved = DateTime.Now;
+        Post(() =>
+        {
+            Settings.FanLearning = fanObserver.Snapshot(markSaved: true);
+            Settings.Save();
+            if (AppSettings.SaveError is not null) fanObserver.MarkUnsaved(); // try again next time
+        });
+    }
+
+    private readonly HashSet<string> loggedOnce = new();
+
+    /// <summary>A message that would otherwise repeat every few seconds goes into the log once.</summary>
+    private void LogOnce(string message)
+    {
+        lock (loggedOnce)
+            if (!loggedOnce.Add(message)) return;
+        log.Append(message);
+    }
+    /// <summary>The name of an MSI level byte, from this model's profile (0xC1 → "Normal").</summary>
+    private string LevelName(int level) =>
+        Ec.Profile?.Settings.GetValueOrDefault("shiftMode")?.Values?.FirstOrDefault(kv => kv.Value == level).Key is string key
+            ? VerifyPlan.LevelName(key) : "MSI level";
 
     /// <summary>
     /// This laptop has no profile of its own (or one for another firmware version) and changes aren't allowed on it
-    /// yet; or they are, but the wizard has just measured what its fan curves need. Either way control can be switched
-    /// on now (the experimental opt-in, bound to this firmware), which takes a restart.
+    /// yet: control can be switched on now (the experimental opt-in, bound to this firmware), which takes a restart.
     /// </summary>
     public bool CanTurnOnControl => IsAdmin && SecureStorage.Ready && FirmwareId != "" && Support is ModelSupport.Generic or ModelSupport.SameBoard
-        && (!ExperimentalOn || FansJustMeasured);
+        && !ExperimentalOn && FirmwareWritable;
 
-    /// <summary>A newer laptop without a profile whose fan measurements are in but not in use yet.</summary>
-    private bool FansJustMeasured => Support == ModelSupport.Generic && Interface == FirmwareInterface.Wmi2
-        && FanCalibration?.UnlocksCurves == true && !FanCurveRules.Writable(Ec.Profile);
+    /// <summary>False on a firmware interface version Wyvern hasn't checked (WMI v3): readings and reports only.</summary>
+    private bool FirmwareWritable => wmi2 is not { WritesSupported: false };
 
-    /// <summary>Custom fan curves are (or after the restart will be) part of what this laptop can do.</summary>
-    public bool FanCurvesIncluded => FanCurveRules.Writable(Ec.Profile) || FansJustMeasured;
-
-    /// <summary>This kind of laptop needs the two fan measurements before its fan curves can be set.</summary>
-    public bool FanCurvesNeedMeasuring => Support == ModelSupport.Generic && Interface == FirmwareInterface.Wmi2 && !FanCurvesIncluded;
+    /// <summary>Custom fan curves are part of what this laptop can do (they use MSI's own rule on every model).</summary>
+    public bool FanCurvesIncluded => FanCurveRules.Writable(Ec.Profile);
 
     private bool balloonIsSetUp;
 
     /// <summary>A laptop Wyvern has no profile for and isn't allowed to change yet: the wizard sets it up.</summary>
-    public bool NeedsSetUp => Support is ModelSupport.Generic or ModelSupport.SameBoard && !ExperimentalOn && CanVerify;
-
-    /// <summary>The fan scale this model's profile uses for its curves; null where curves can't be set (nothing to compare with).</summary>
-    public int? ProfileFanScale => Ec.Profile is { } p && FanCurveRules.Writable(p) ? p.Curve.MaxSpeed : null;
-
-    /// <summary>UI thread. Keeps a finished fan measurement (it replaces an older one for this firmware).</summary>
-    public void SaveFanCalibration(int? fanMode, int? scale, int maxRpm)
-    {
-        if (FirmwareId == "" || maxRpm <= 0) return;
-        // A model with a profile keeps the profile's values; only the top speed is new there.
-        var known = FanCalibration;
-        FanCalibration = new FanCalibrationData(FirmwareId, fanMode ?? known?.FanMode, scale ?? known?.Scale, maxRpm, DateTime.Now);
-        Settings.FanCalibration = FanCalibration;
-        Settings.Save();
-        log.Append($"verify: fans measured: mode {(FanCalibration.FanMode is int m ? $"0x{m:X2}" : "from profile")}, scale {FanCalibration.Scale?.ToString() ?? "unknown"}, top {maxRpm} RPM");
-    }
-
+    public bool NeedsSetUp => Support is ModelSupport.Generic or ModelSupport.SameBoard && !ExperimentalOn && CanVerify && FirmwareWritable;
     /// <summary>
     /// Allows changes on this laptop (the experimental opt-in, bound to its firmware) and restarts Wyvern Center so
-    /// they take effect, with the fan values it measured.
+    /// they take effect.
     /// </summary>
     /// <returns>Null when Wyvern is restarting; otherwise why it couldn't (nothing was left half-done).</returns>
     public string? TurnOnControl()
@@ -1311,34 +1357,6 @@ public sealed class AppController : ApplicationContext
         var (ok, note) = verify?.Revert(step) ?? (true, "");
         RefreshCacheNow();
         Post(() => { done(ok, note); Notify(); });
-    });
-
-    /// <summary>Runs one fan-curve check operation (see <see cref="VerifySession"/>) on the hardware queue.</summary>
-    public void VerifyRun(Func<VerifySession, (bool Ok, string Note)> op, Action<bool, string> done) => hw.Enqueue(() =>
-    {
-        var (ok, note) = verify is null ? (false, "not started") : op(verify);
-        RefreshCacheNow();
-        Post(() => { done(ok, note); Notify(); });
-    });
-
-    /// <summary>The CPU fan's speed (the GPU fan's when the CPU one can't be read), for the fan-curve check.</summary>
-    public void VerifyFanRpm(Action<int?> done) => hw.Enqueue(() =>
-    {
-        var rpm = FanRpm.FromTach(Ec.TryGet("cpuFanTachLo"), Ec.TryGet("cpuFanTachHi"))
-                  ?? FanRpm.FromTach(Ec.TryGet("gpuFanTachLo"), Ec.TryGet("gpuFanTachHi"));
-        Post(() => done(rpm));
-    });
-
-    /// <summary>
-    /// For the fan-scale measurement, read fresh on the hardware queue (the monitor's values can be stale or missing
-    /// while no window is watching): fan RPM, CPU temperature and the firmware's own fan-speed reading.
-    /// </summary>
-    public void VerifyFanReading(Action<int?, int?, int?> done) => hw.Enqueue(() =>
-    {
-        var rpm = FanRpm.FromTach(Ec.TryGet("cpuFanTachLo"), Ec.TryGet("cpuFanTachHi"))
-                  ?? FanRpm.FromTach(Ec.TryGet("gpuFanTachLo"), Ec.TryGet("gpuFanTachHi"));
-        int? temp = Ec.TryGet("cpuTemp"), duty = Ec.TryGet("cpuFan");
-        Post(() => done(rpm, temp, duty));
     });
 
     public void VerifyRead(string setting, Action<int?> done) => hw.Enqueue(() =>
@@ -1521,7 +1539,12 @@ public sealed class AppController : ApplicationContext
         if (quitting || Interlocked.Exchange(ref failsafeRunning, 1) == 1) return;
         try
         {
-            lock (failsafeLock) FailsafeTick();
+            Sensors? s;
+            lock (failsafeLock) s = FailsafeTick();
+            // Outside the lock (the UI thread takes it too): what the fans do in normal use. Only reads, and a failure
+            // here never matters to the failsafe.
+            try { ObserveFans(s); }
+            catch (Exception ex) { LogOnce("fan observer: " + ex.Message); }
         }
         catch (Exception ex)
         {
@@ -1533,9 +1556,10 @@ public sealed class AppController : ApplicationContext
         }
     }
 
-    private void FailsafeTick()
+    /// <returns>The readings it took; null in read-only mode (no failsafe there: nothing may be written).</returns>
+    private Sensors? FailsafeTick()
     {
-        if (Ec.ReadOnlyMode) return;
+        if (Ec.ReadOnlyMode) return null;
         var s = new Sensors(Ec.TryGet("cpuTemp"), Ec.TryGet("cpuFan"), Ec.TryGet("gpuTemp"), Ec.TryGet("gpuFan"));
         LastSensors = s;
         switch (failsafe.Update(s.CpuTemp, s.GpuTemp))
@@ -1574,6 +1598,7 @@ public sealed class AppController : ApplicationContext
         var gpuTemp = s.GpuTemp;
         hw.TryEnqueueOnce("gpusync", () => SyncGpuClock(gpuTemp)); // GPU state lives on the hardware thread
         Notify();
+        return s;
     }
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
@@ -1759,7 +1784,8 @@ public sealed class AppController : ApplicationContext
             // Real GPUs only: virtual display adapters (remote-desktop and second-screen apps) would list the user's software.
             Wmi("Win32_VideoController", "Name", " WHERE PNPDeviceID LIKE 'PCI%'").Split(" + "), FirmwareId, Support, Ec.Profile?.Name, scm, services, dsdtFile,
             wmi2 is null ? null : Wmi2Dump.Read(wmi2),
-            File.Exists(VerifyFile) ? File.ReadAllText(VerifyFile) : null);
+            File.Exists(VerifyFile) ? File.ReadAllText(VerifyFile) : null,
+            fanObserver.ToMarkdown(LevelName));
         File.WriteAllText(Path.Combine(folder, "report.md"), SupportReport.Build(report));
         return folder;
     }
@@ -1895,6 +1921,11 @@ public sealed class AppController : ApplicationContext
         chargeTimer.Stop();
         hw.Enqueue(LowerTopUp);
         hw.WaitIdle(TimeSpan.FromSeconds(15)); // never leave a half-written curve behind
+        if (fanObserver.Dirty)
+        {
+            Settings.FanLearning = fanObserver.Snapshot(markSaved: true);
+            Settings.Save();
+        }
         bridge?.Dispose(); // stops MSI's service if we started it, and sets it back to Disabled if it was
         hw.Dispose();
         tray.Dispose();

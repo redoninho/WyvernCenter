@@ -7,10 +7,23 @@ namespace WyvernCenter.Core.Wmi2;
 public sealed class Wmi2Ec
 {
     /// <summary>
-    /// Off by default (read-only beta). Turned on only for the "Verify my laptop" wizard's test writes, which the
-    /// controller still limits to testable settings and puts back.
+    /// Off by default. On where Wyvern may change this laptop (a checked model, or control switched on in set-up), and
+    /// during "Verify my laptop" for its test writes, which the controller limits to testable settings and puts back.
     /// </summary>
     public bool WritesEnabled { get; set; }
+
+    /// <summary>
+    /// Writes are only made on interface version 2, the one checked on real laptops. MSI's newest library also speaks a
+    /// version 3, in which the fan blocks and some calls take another format: such a laptop stays read-only (readings
+    /// and reports work) until one has been checked.
+    /// </summary>
+    public bool WritesSupported => Major == 2;
+
+    private void EnsureWritable()
+    {
+        if (!WritesSupported) throw new NotSupportedException($"WMI v{Major} isn't checked yet: this laptop is read-only.");
+        if (!WritesEnabled) throw new NotSupportedException("WMI v2 writes are off: control isn't switched on for this laptop (outside \"Verify my laptop\").");
+    }
 
     private readonly IWmi2Transport _transport;
 
@@ -62,22 +75,25 @@ public sealed class Wmi2Ec
 
     public void WriteByte(int ecOffset, byte value)
     {
-        if (!WritesEnabled) throw new NotSupportedException("WMI v2 writes are only allowed during \"Verify my laptop\" (read-only beta).");
+        EnsureWritable();
         var reply = Wmi2Protocol.Parse(_transport.Call(Wmi2Method.SetData, Wmi2Protocol.Input(Offset(ecOffset), new[] { value })));
         if (!reply.Ok) throw new InvalidOperationException($"Set_Data(0x{ecOffset:X2}) refused (flag {reply.Flag})");
     }
 
-    /// <summary>Set_Fan's payload length in MSI's own table: Get_Fan(1/2)'s first 8 payload bytes (curve points at 1-6).</summary>
+    /// <summary>
+    /// Set_Fan's payload length in MSI's own table: Get_Fan(1/2)'s first 8 payload bytes (byte 0 the live fan value,
+    /// curve points at 1-7; MSI Center itself changes 1-6 and writes 7 back as it was).
+    /// </summary>
     public const int FanBlockLength = 8;
 
     /// <summary>
     /// Changes one point of a fan curve the way MSI Center does: read Get_Fan(fan), replace the point, write the
-    /// block back with Set_Fan(fan). <paramref name="fan"/> 1 = CPU, 2 = GPU; <paramref name="index"/> 1-6.
+    /// block back with Set_Fan(fan). <paramref name="fan"/> 1 = CPU, 2 = GPU; <paramref name="index"/> 1-7.
     /// </summary>
     public void WriteFanCurvePoint(byte fan, int index, byte value)
     {
-        if (!WritesEnabled) throw new NotSupportedException("WMI v2 writes are only allowed during \"Verify my laptop\" (read-only beta).");
-        if (fan is not (1 or 2) || index is < 1 or > 6) throw new ArgumentOutOfRangeException(nameof(index), $"Get_Fan({fan}) byte {index} isn't a curve point.");
+        EnsureWritable();
+        if (fan is not (1 or 2) || index is < 1 or > 7) throw new ArgumentOutOfRangeException(nameof(index), $"Get_Fan({fan}) byte {index} isn't a curve point.");
         var block = ReadBlock(Wmi2Method.GetFan, fan);
         if (block.Length < FanBlockLength) throw new InvalidDataException($"Get_Fan({fan}) returned {block.Length} bytes");
         var data = block[..FanBlockLength];

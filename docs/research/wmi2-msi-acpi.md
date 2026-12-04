@@ -140,6 +140,22 @@ The curve itself is written with MSI's own method, `Set_Fan(1/2)` with `Data[1..
 - The test curve is each curve's own top point on every point, so no scale is assumed. Order: the CPU fan as it is (6 s), raise both curves + candidate mode, watch 15 s. Faster = +15 % and +300 RPM. Otherwise the mode goes back, the fans settle for 10 s, and the next candidate runs. The encoding already in 0xD4 goes first, else 0x4D.
 - Fan mode goes back first, then the curves; closing the wizard does the same. The report gets the before/peak RPM per candidate.
 
+**Replaced (2026-12-04, 0.5.8): no fan test any more.** Two WMI v2 testers (Thin 15 B12UCX, GP66 Leopard 11UH) both
+confirmed 0x4D, so every WMI v2 laptop now uses it. Note (see msi-fan-curves-rea.md): 0x4D is what MSI Center's 2022 fan
+module writes; its Nov 2026 module writes 0x8D (bit 7) instead, so the firmware accepts both. Wyvern keeps 0x4D, the one
+seen working on real laptops, and goes back to auto by writing the whole byte (0x0D), so neither bit is left behind. The 0.5.7 "fan speed
+scale" test (100 or 150) is gone as well: MSI's software offers 0–150 on every model (on some fans the top part adds
+no speed), and the test couldn't decide on the GP66. Instead:
+
+- **All seven speed points.** `Get_Fan(1|2)` bytes 1–7 = EC `0x72`–`0x78` / `0x8A`–`0x90` (checked against the EC
+  dumps of both testers); byte 7 is used above the last threshold (EC `0x6F` / `0x87`: 80 °C on both) and MSI's software
+  never sets it. Wyvern keeps it at the hottest point of the curve, and the thermal failsafe sets it to maximum.
+- **Checked in normal use.** EC `0x71` (`Get_Fan(1)` byte 0) is the point in use (GF63 39 = 39, Thin 15 40 = 40,
+  GP66 64 = 64 at their temperatures). Every 30 s while a custom curve is on, Wyvern compares it with the point the
+  temperature calls for (`FanObserver.Classify`; the firmware steps down only below threshold − offset at `0x7A`–`0x7F`,
+  so a hotter point of the curve still counts), and keeps the RPM each value gives, per MSI level. Both go into the
+  support report.
+
 ## 7. MSI's service bridge removed (2026-10-17)
 
 Wyvern used to reach Cooler Boost, the charge limit and Fn/Win on the GF63 through MSI Foundation Service's named pipe `MSI_SERVICE_2`, with MSI's 3DES key recipe. That route is gone:

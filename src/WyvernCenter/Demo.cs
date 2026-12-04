@@ -76,6 +76,8 @@ internal static class Demo
         {
             Add("main", () => true, () => ShowUnseen(main));
             Add("main shot", () => Held(2.5), () => Save(main, dir, "1-main-window-not-set-up"));
+            Add("locked curves", () => true, () => { profiles = new ProfilesForm(app); ShowUnseen(profiles); });
+            Add("locked curves shot", () => Held(2), () => { Save(profiles!, dir, "1b-fan-curves-locked"); profiles!.Close(); });
             Add("wizard", () => true, () => { v = new VerifyForm(app); ShowUnseen(v); });
             Add("intro shot", () => Held(1), () => { Save(v!, dir, "2-wizard-start"); v!.DemoClickPrimary(); });
             Add("readings", () => v!.DemoTitle == "Temperatures and fans" && v.DemoLive != "", () => { Save(v!, dir, "3-readings"); v!.DemoAnswer(StepAnswer.Yes); });
@@ -84,12 +86,8 @@ internal static class Demo
             Title("Short tests", () => v!.DemoClickPrimary());
             Title("Keyboard light (test)", () => v!.DemoAnswer(StepAnswer.Skipped));
             Title("MSI level (measured)", () => v!.DemoAnswer(StepAnswer.Skipped));
-            Title("Custom fan curves (measured)", () => v!.DemoClickPrimary(), "Run it");
-            Title("Custom fan curves (measured)", () => { Save(v!, dir, "4-fan-curve-check-result"); v!.DemoClickPrimary(); }, "Next");
-            Title("Fan speed scale (measured)", () => { Save(v!, dir, "5-fan-scale-step"); v!.DemoClickPrimary(); }, "Run it");
-            Add("scale running", () => v!.DemoLive.StartsWith("Full speed (", StringComparison.Ordinal) && Held(4), () => Save(v!, dir, "6-fan-scale-running"));
-            Title("Fan speed scale (measured)", () => { Save(v!, dir, "7-fan-scale-result"); v!.DemoClickPrimary(); }, "Next");
-            Title("Cooler Boost (test)", () => v!.DemoAnswer(StepAnswer.Skipped));
+            Title("Cooler Boost (test)", () => v!.DemoClickPrimary(), "Change it");
+            Add("boost changed", () => v!.DemoTitle == "Cooler Boost (test)" && v.DemoLive.StartsWith("Changed", StringComparison.Ordinal), () => v!.DemoAnswer(StepAnswer.Yes));
             Title("Battery charge limit (test)", () => v!.DemoAnswer(StepAnswer.Skipped));
             Form? send = null;
             Title("This laptop is ready", () =>
@@ -104,6 +102,12 @@ internal static class Demo
                 Save(send!, dir, "8b-send-report-window");
                 // What "Turn on control" does, without the restart: the second run shows the laptop afterwards.
                 app.Settings.ExperimentalFirmware = app.FirmwareId;
+                // Example of what Wyvern learns about the fans in use (demo data), so the second run shows RPM in the editor.
+                app.Settings.FanLearning = new WyvernCenter.Core.Features.FanLearning
+                {
+                    Firmware = app.FirmwareId,
+                    Rpm = { [0xC1] = new Dictionary<int, int> { [40] = 2400, [70] = 3500, [100] = 4600, [130] = 5600, [150] = 6200 } },
+                };
                 app.Settings.Save();
             });
         }
@@ -144,7 +148,8 @@ internal static class Demo
 
 /// <summary>
 /// A pretend 12th-gen MSI laptop for <see cref="Demo"/>: EC RAM, fan curve blocks and a fan that spins up and down.
-/// Custom curves follow fan mode 0x4D (not 0x8D), speeds count to 100, Cooler Boost is a little faster than 100.
+/// Custom curves follow fan mode 0x4D (MSI Center's value), the fan speeds up with the curve's first point, Cooler Boost
+/// runs it at full speed.
 /// </summary>
 internal sealed class DemoWmi2 : IWmi2Transport
 {

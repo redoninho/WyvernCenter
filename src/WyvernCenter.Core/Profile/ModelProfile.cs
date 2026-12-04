@@ -17,10 +17,11 @@ public enum FirmwareInterface { Scm, Wmi2 }
 public sealed record Wmi2Block(Wmi2Method Method, byte Parameter, int Byte)
 {
     /// <summary>
-    /// A fan-curve point: Get_Fan(1) CPU / Get_Fan(2) GPU, bytes 1-6. The only block bytes that may be written, with
-    /// Set_Fan, MSI's own method for curves (it hides the EC address). Every other block is read-only.
+    /// A fan-curve point: Get_Fan(1) CPU / Get_Fan(2) GPU, bytes 1-7 (byte 7 is the firmware's 7th point, used above
+    /// its last temperature threshold). The only block bytes that may be written, with Set_Fan, MSI's own method for
+    /// curves (it hides the EC address). Every other block is read-only.
     /// </summary>
-    public bool Writable => Method == Wmi2Method.GetFan && Parameter is 1 or 2 && Byte is >= 1 and <= 6;
+    public bool Writable => Method == Wmi2Method.GetFan && Parameter is 1 or 2 && Byte is >= 1 and <= 7;
 }
 
 /// <summary>
