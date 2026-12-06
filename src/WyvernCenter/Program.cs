@@ -24,6 +24,7 @@ internal static class Program
         {
             // A simulated laptop next to the real copy: no instance lock, no show signal.
             ApplicationConfiguration.Initialize();
+            Demo.ImportRealSettings();
             var demo = new AppController(startHidden: true);
             if (args.FirstOrDefault(a => a.StartsWith("--shots=", StringComparison.Ordinal)) is { } shots)
                 demo.Post(() => Demo.RunShots(demo, shots["--shots=".Length..], args.Contains("--after-set-up")));

@@ -10,17 +10,21 @@ public class UpdateReleaseTests
 {
     private const string Prefix = UpdateRelease.DownloadPrefix;
 
+    /// <summary>A release as the workflow publishes it: the folder zip (what 0.6+ uses) and the old single-exe zip.</summary>
     internal static string ReleaseJson(string tag = "v0.5.4", bool draft = false, bool prerelease = false, string? zipUrl = null,
-        bool withExeSha = true, bool withSig = true)
+        bool withZipSha = true, bool withSig = true, bool withFolder = true)
     {
         var v = tag.TrimStart('v');
         var assets = new List<string>
         {
-            Asset($"WyvernCenter-{v}.zip", zipUrl ?? $"{Prefix}{tag}/WyvernCenter-{v}.zip"),
+            Asset($"WyvernCenter-{v}.zip", $"{Prefix}{tag}/WyvernCenter-{v}.zip"),
             Asset($"WyvernCenter-{v}.zip.sha256", $"{Prefix}{tag}/WyvernCenter-{v}.zip.sha256"),
+            Asset("WyvernCenter.exe.sha256", $"{Prefix}{tag}/WyvernCenter.exe.sha256"),
+            Asset("WyvernCenter.exe.sig", $"{Prefix}{tag}/WyvernCenter.exe.sig"),
         };
-        if (withExeSha) assets.Add(Asset("WyvernCenter.exe.sha256", $"{Prefix}{tag}/WyvernCenter.exe.sha256"));
-        if (withSig) assets.Add(Asset("WyvernCenter.exe.sig", $"{Prefix}{tag}/WyvernCenter.exe.sig"));
+        if (withFolder) assets.Add(Asset($"WyvernCenter-{v}-folder.zip", zipUrl ?? $"{Prefix}{tag}/WyvernCenter-{v}-folder.zip"));
+        if (withZipSha) assets.Add(Asset($"WyvernCenter-{v}-folder.zip.sha256", $"{Prefix}{tag}/WyvernCenter-{v}-folder.zip.sha256"));
+        if (withSig) assets.Add(Asset("WyvernCenter.manifest.sig", $"{Prefix}{tag}/WyvernCenter.manifest.sig"));
         return $$"""{"tag_name":"{{tag}}","draft":{{(draft ? "true" : "false")}},"prerelease":{{(prerelease ? "true" : "false")}},"assets":[{{string.Join(",", assets)}}]}""";
 
         static string Asset(string name, string url) => $$"""{"name":"{{name}}","browser_download_url":"{{url}}"}""";
@@ -31,9 +35,9 @@ public class UpdateReleaseTests
     {
         var r = UpdateRelease.Parse(ReleaseJson())!;
         Assert.Equal(new Version(0, 5, 4), r.Version);
-        Assert.Equal("WyvernCenter-0.5.4.zip", r.ZipName);
-        Assert.Equal(Prefix + "v0.5.4/WyvernCenter-0.5.4.zip", r.ZipUrl);
-        Assert.Equal(Prefix + "v0.5.4/WyvernCenter.exe.sha256", r.ExeShaUrl);
+        Assert.Equal("WyvernCenter-0.5.4-folder.zip", r.ZipName);
+        Assert.Equal(Prefix + "v0.5.4/WyvernCenter-0.5.4-folder.zip", r.ZipUrl);
+        Assert.Equal(Prefix + "v0.5.4/WyvernCenter.manifest.sig", r.SigUrl);
     }
 
     [Theory]
@@ -52,10 +56,14 @@ public class UpdateReleaseTests
 
     [Fact]
     public void Ignores_downloads_from_anywhere_else() =>
-        Assert.Null(UpdateRelease.Parse(ReleaseJson(zipUrl: "https://example.com/WyvernCenter-0.5.4.zip")));
+        Assert.Null(UpdateRelease.Parse(ReleaseJson(zipUrl: "https://example.com/WyvernCenter-0.5.4-folder.zip")));
 
     [Fact]
-    public void Needs_all_three_files() => Assert.Null(UpdateRelease.Parse(ReleaseJson(withExeSha: false)));
+    public void Needs_the_folder_zip_and_its_checksum()
+    {
+        Assert.Null(UpdateRelease.Parse(ReleaseJson(withZipSha: false)));
+        Assert.Null(UpdateRelease.Parse(ReleaseJson(withFolder: false))); // a single-exe-only (pre-0.6) release isn't offered
+    }
 
     [Fact]
     public void Unsigned_releases_arent_offered() => Assert.Null(UpdateRelease.Parse(ReleaseJson(withSig: false)));
@@ -79,6 +87,12 @@ public class UpdateReleaseTests
         Assert.False(UpdateSignature.Verify("v1.2.3", new string('c', 64), sig, keys));         // moved to another exe
         Assert.False(UpdateSignature.Verify("v1.2.3", hash, sig, UpdateSignature.ReleaseKeys)); // someone else's key
         Assert.False(UpdateSignature.Verify("v1.2.3", hash, "not base64!", keys));
+        // A single-exe signature never passes as a folder signature (different message), and the other way round.
+        Assert.False(UpdateSignature.VerifyFolder("v1.2.3", hash, sig, keys));
+        var folderSig = Convert.ToBase64String(key.SignData(AppManifest.SignedMessage("v1.2.3", hash), HashAlgorithmName.SHA256));
+        Assert.True(UpdateSignature.VerifyFolder("v1.2.3", hash, folderSig, keys));
+        Assert.False(UpdateSignature.Verify("v1.2.3", hash, folderSig, keys));
+        Assert.False(UpdateSignature.VerifyFolder("v1.2.4", hash, folderSig, keys));
     }
 
     [Theory]
@@ -147,30 +161,59 @@ public class UpdateDownloaderTests : IDisposable
     private static readonly ECDsa TestKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
     private static readonly ECParameters[] TestKeys = { TestKey.ExportParameters(false) };
 
-    private static byte[] Sign(string tag, byte[] exe) =>
-        Encoding.ASCII.GetBytes(Convert.ToBase64String(TestKey.SignData(UpdateSignature.Message(tag, Sha(exe)), HashAlgorithmName.SHA256)));
-
     private static UpdateDownloader Downloader(FakeGitHub gh) => new("0.5.3", gh, TestKeys);
 
-    private static (ReleaseInfo, FakeGitHub) Release(byte[] zip, string? zipSha = null, string? exeSha = null, byte[]? sig = null)
+    /// <summary>The files of a small folder build: the exe and two runtime files, one in a subfolder.</summary>
+    private static List<(string Name, byte[] Data)> Files() => new()
     {
-        var json = UpdateReleaseTests.ReleaseJson("v1.0.0");
+        ("WyvernCenter.exe", Exe),
+        ("coreclr.dll", new byte[] { 1, 2, 3 }),
+        ("runtimes/win/native.dll", new byte[] { 4, 5 }),
+    };
+
+    private static byte[] Manifest(IEnumerable<(string Name, byte[] Data)> files) =>
+        Encoding.UTF8.GetBytes(string.Concat(files.OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => $"{Sha(f.Data)}  {f.Name}\n")));
+
+    private static byte[] SignFolder(string tag, byte[] manifest, ECDsa? key = null) =>
+        Encoding.ASCII.GetBytes(Convert.ToBase64String((key ?? TestKey).SignData(AppManifest.SignedMessage(tag, Sha(manifest)), HashAlgorithmName.SHA256)));
+
+    /// <summary>A zip of <paramref name="files"/> plus <paramref name="manifest"/> (default: the honest list of those files).</summary>
+    private static byte[] FolderZip(List<(string Name, byte[] Data)> files, byte[]? manifest = null) =>
+        Zip(files.Append((AppManifest.FileName, manifest ?? Manifest(files))).ToArray());
+
+    private static (ReleaseInfo, FakeGitHub) Release(byte[] zip, byte[] sig, string tag = "v1.0.0", string? zipSha = null)
+    {
+        var json = UpdateReleaseTests.ReleaseJson(tag);
         var r = UpdateRelease.Parse(json)!;
         var files = new Dictionary<string, byte[]>
         {
             [UpdateRelease.LatestApi] = Encoding.UTF8.GetBytes(json),
             [r.ZipUrl] = zip,
             [r.ZipShaUrl] = Encoding.ASCII.GetBytes($"{zipSha ?? Sha(zip)}  {r.ZipName}\r\n"),
-            [r.ExeShaUrl] = Encoding.ASCII.GetBytes($"{exeSha ?? Sha(Exe)}  WyvernCenter.exe\r\n"),
-            [r.SigUrl] = sig ?? Sign("v1.0.0", Exe),
+            [r.SigUrl] = sig,
         };
         return (r, new FakeGitHub(files));
+    }
+
+    /// <summary>The honest release of <see cref="Files"/>, signed for v1.0.0.</summary>
+    private static (ReleaseInfo, FakeGitHub) Honest()
+    {
+        var files = Files();
+        return Release(FolderZip(files), SignFolder("v1.0.0", Manifest(files)));
+    }
+
+    private async Task<InvalidDataException> Refused(ReleaseInfo r, FakeGitHub gh)
+    {
+        using var d = Downloader(gh);
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => d.DownloadAsync(r, dir, null, default));
+        Assert.Empty(Directory.GetFileSystemEntries(dir)); // nothing left behind
+        return ex;
     }
 
     [Fact]
     public async Task Finds_the_latest_release_and_sends_only_the_version()
     {
-        var (_, gh) = Release(Zip(("WyvernCenter.exe", Exe)));
+        var (_, gh) = Honest();
         using var d = Downloader(gh);
         var r = await d.LatestAsync(default);
         Assert.Equal(new Version(1, 0, 0), r.Version);
@@ -178,13 +221,15 @@ public class UpdateDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Downloads_and_verifies_the_exe()
+    public async Task Downloads_and_verifies_every_file()
     {
-        var (r, gh) = Release(Zip(("WyvernCenter.exe", Exe)));
+        var (r, gh) = Honest();
         using var d = Downloader(gh);
         var percents = new List<int>();
-        var exe = await d.DownloadAsync(r, dir, new SyncProgress(percents.Add), default);
-        Assert.Equal(Exe, File.ReadAllBytes(exe));
+        var folder = await d.DownloadAsync(r, dir, new SyncProgress(percents.Add), default);
+        Assert.Equal("app-1.0.0", Path.GetFileName(folder));
+        foreach (var (name, data) in Files()) Assert.Equal(data, File.ReadAllBytes(Path.Combine(folder, name.Replace('/', '\\'))));
+        Assert.True(File.Exists(Path.Combine(folder, AppManifest.FileName)));
         Assert.False(File.Exists(Path.Combine(dir, r.ZipName))); // the zip is removed
         Assert.Equal(100, percents.Last());
     }
@@ -192,117 +237,243 @@ public class UpdateDownloaderTests : IDisposable
     [Fact]
     public async Task Refuses_a_zip_that_doesnt_match_its_checksum()
     {
-        var (r, gh) = Release(Zip(("WyvernCenter.exe", Exe)), zipSha: new string('0', 64));
-        using var d = Downloader(gh);
-        await Assert.ThrowsAsync<InvalidDataException>(() => d.DownloadAsync(r, dir, null, default));
-        Assert.Empty(Directory.GetFiles(dir));
+        var files = Files();
+        var (r, gh) = Release(FolderZip(files), SignFolder("v1.0.0", Manifest(files)), zipSha: new string('0', 64));
+        await Refused(r, gh);
     }
 
     [Fact]
-    public async Task Refuses_an_exe_that_doesnt_match_its_checksum()
+    public async Task Refuses_a_file_that_doesnt_match_the_signed_list()
     {
-        var (r, gh) = Release(Zip(("WyvernCenter.exe", Exe)), exeSha: new string('0', 64));
-        using var d = Downloader(gh);
-        await Assert.ThrowsAsync<InvalidDataException>(() => d.DownloadAsync(r, dir, null, default));
-        Assert.Empty(Directory.GetFiles(dir));
+        var files = Files();
+        var manifest = Manifest(files);
+        files[1] = ("coreclr.dll", new byte[] { 9, 9, 9 }); // swapped after the list was signed
+        var (r, gh) = Release(FolderZip(files, manifest), SignFolder("v1.0.0", manifest));
+        Assert.Contains("coreclr.dll", (await Refused(r, gh)).Message);
     }
 
     [Fact]
     public async Task Refuses_a_release_without_the_maintainers_signature()
     {
         using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var forged = Encoding.ASCII.GetBytes(Convert.ToBase64String(other.SignData(UpdateSignature.Message("v1.0.0", Sha(Exe)), HashAlgorithmName.SHA256)));
-        var (r, gh) = Release(Zip(("WyvernCenter.exe", Exe)), sig: forged);
-        using var d = Downloader(gh);
-        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => d.DownloadAsync(r, dir, null, default));
-        Assert.Contains("signed", ex.Message);
-        Assert.Empty(Directory.GetFiles(dir));
+        var files = Files();
+        var (r, gh) = Release(FolderZip(files), SignFolder("v1.0.0", Manifest(files), other));
+        Assert.Contains("signed", (await Refused(r, gh)).Message);
     }
 
     [Fact]
-    public async Task Refuses_an_old_signed_exe_passed_off_as_a_new_release()
+    public async Task Refuses_an_old_signed_list_passed_off_as_a_new_release()
     {
-        var (r, gh) = Release(Zip(("WyvernCenter.exe", Exe)), sig: Sign("v0.9.0", Exe));
-        using var d = Downloader(gh);
-        await Assert.ThrowsAsync<InvalidDataException>(() => d.DownloadAsync(r, dir, null, default));
+        var files = Files();
+        var (r, gh) = Release(FolderZip(files), SignFolder("v0.9.0", Manifest(files)));
+        await Refused(r, gh);
     }
 
     [Fact]
-    public async Task Refuses_a_zip_with_anything_else_in_it()
+    public async Task Refuses_a_single_exe_signature_for_a_folder()
     {
-        var (r, gh) = Release(Zip(("WyvernCenter.exe", Exe), ("payload.dll", new byte[] { 1 })));
-        using var d = Downloader(gh);
-        await Assert.ThrowsAsync<InvalidDataException>(() => d.DownloadAsync(r, dir, null, default));
+        var files = Files();
+        var exeStyle = Encoding.ASCII.GetBytes(Convert.ToBase64String(TestKey.SignData(UpdateSignature.Message("v1.0.0", Sha(Manifest(files))), HashAlgorithmName.SHA256)));
+        var (r, gh) = Release(FolderZip(files), exeStyle);
+        await Refused(r, gh);
+    }
+
+    [Fact]
+    public async Task Refuses_a_zip_with_a_file_the_list_doesnt_name()
+    {
+        var files = Files();
+        var manifest = Manifest(files);
+        files.Add(("payload.dll", new byte[] { 1 }));
+        var (r, gh) = Release(FolderZip(files, manifest), SignFolder("v1.0.0", manifest));
+        await Refused(r, gh);
+    }
+
+    [Fact]
+    public async Task Refuses_a_zip_missing_a_listed_file()
+    {
+        var files = Files();
+        var manifest = Manifest(files);
+        files.RemoveAt(2);
+        var (r, gh) = Release(FolderZip(files, manifest), SignFolder("v1.0.0", manifest));
+        await Refused(r, gh);
+    }
+
+    [Fact]
+    public async Task Refuses_a_signed_list_with_a_path_outside_the_folder()
+    {
+        var files = Files();
+        files.Add(("../evil.dll", new byte[] { 1 }));
+        var manifest = Manifest(files);
+        var (r, gh) = Release(FolderZip(files, manifest), SignFolder("v1.0.0", manifest));
+        Assert.Contains("unsafe", (await Refused(r, gh)).Message);
+        Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(dir)!, "evil.dll")));
     }
 
     [Fact]
     public async Task Refuses_an_exe_of_another_version()
     {
-        // Same files, but the release claims 2.0.0 while the exe is 1.0.0.
-        var json = UpdateReleaseTests.ReleaseJson("v2.0.0");
-        var r = UpdateRelease.Parse(json)!;
-        var zip = Zip(("WyvernCenter.exe", Exe));
-        var gh = new FakeGitHub(new Dictionary<string, byte[]>
-        {
-            [r.ZipUrl] = zip,
-            [r.ZipShaUrl] = Encoding.ASCII.GetBytes($"{Sha(zip)}  {r.ZipName}"),
-            [r.ExeShaUrl] = Encoding.ASCII.GetBytes($"{Sha(Exe)}  WyvernCenter.exe"),
-            [r.SigUrl] = Sign("v2.0.0", Exe),
-        });
-        using var d = Downloader(gh);
-        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => d.DownloadAsync(r, dir, null, default));
-        Assert.Contains("not 2.0.0", ex.Message);
+        // Same files, signed for 2.0.0, but the exe is 1.0.0.
+        var files = Files();
+        var (r, gh) = Release(FolderZip(files), SignFolder("v2.0.0", Manifest(files)), tag: "v2.0.0");
+        Assert.Contains("not 2.0.0", (await Refused(r, gh)).Message);
     }
 
     [Fact]
-    public void Swaps_the_installed_exe_and_can_roll_back()
+    public void Places_a_version_next_to_the_running_one_and_cleans_up_the_rest()
     {
         var install = Path.Combine(dir, "install");
-        Directory.CreateDirectory(install);
-        File.WriteAllText(Path.Combine(install, "WyvernCenter.exe"), "old");
-        var staged = Path.Combine(dir, "new.exe");
-        File.WriteAllText(staged, "new");
+        var running = Path.Combine(install, "app-0.6.0");
+        var older = Path.Combine(install, "app-0.5.9");
+        var data = Path.Combine(install, "data");
+        foreach (var d in new[] { running, older, data }) Directory.CreateDirectory(d);
+        File.WriteAllText(Path.Combine(data, "settings.json"), "{}");
+        File.WriteAllText(Path.Combine(install, "WyvernCenter.exe"), "old single exe");
+        File.WriteAllText(Path.Combine(install, "wpfgfx_cor3.dll"), "old companion");
+        var staged = Path.Combine(dir, "staging", "app-0.6.1");
+        Directory.CreateDirectory(staged);
+        File.WriteAllText(Path.Combine(staged, "WyvernCenter.exe"), "new");
 
-        var target = UpdateInstaller.Swap(staged, install);
-        Assert.Equal("new", File.ReadAllText(target));
-        Assert.Equal("old", File.ReadAllText(Path.Combine(install, UpdateInstaller.OldName)));
+        var exe = UpdateInstaller.Place(staged, install, new Version(0, 6, 1), running);
+        Assert.Equal(Path.Combine(install, "app-0.6.1", "WyvernCenter.exe"), exe);
+        Assert.Equal("new", File.ReadAllText(exe));
+        Assert.Throws<IOException>(() => UpdateInstaller.Place(staged, install, new Version(0, 6, 0), running)); // never over the running one
 
-        UpdateInstaller.RollBack(install);
-        Assert.Equal("old", File.ReadAllText(target));
-        Assert.False(File.Exists(Path.Combine(install, UpdateInstaller.OldName)));
+        // The new copy starts: everything else of Wyvern's goes, the data stays.
+        UpdateInstaller.CleanUp(install, Path.Combine(dir, "staging"), Path.GetDirectoryName(exe));
+        Assert.True(File.Exists(exe));
+        Assert.False(Directory.Exists(running));
+        Assert.False(Directory.Exists(older));
+        Assert.False(File.Exists(Path.Combine(install, "WyvernCenter.exe")));
+        Assert.False(File.Exists(Path.Combine(install, "wpfgfx_cor3.dll")));
+        Assert.True(File.Exists(Path.Combine(data, "settings.json")));
+        Assert.False(Directory.Exists(Path.Combine(dir, "staging")));
     }
 
     [Fact]
-    public void Swap_into_a_fresh_install_folder_and_clean_up()
+    public void The_old_single_exe_copy_cleans_up_nothing_but_the_download()
     {
-        var install = Path.Combine(dir, "fresh");
-        var staging = Path.Combine(dir, "staging");
-        Directory.CreateDirectory(staging);
-        var staged = Path.Combine(staging, "new.exe");
-        File.WriteAllText(staged, "new");
-        var target = UpdateInstaller.Swap(staged, install);
-        Assert.Equal("new", File.ReadAllText(target));
-        File.WriteAllText(Path.Combine(install, UpdateInstaller.OldName), "left over");
-        UpdateInstaller.CleanUp(install, staging);
-        Assert.False(File.Exists(Path.Combine(install, UpdateInstaller.OldName)));
-        Assert.False(Directory.Exists(staging));
-        Assert.True(File.Exists(target));
+        var install = Path.Combine(dir, "legacy");
+        Directory.CreateDirectory(Path.Combine(install, "app-0.6.1"));
+        File.WriteAllText(Path.Combine(install, "WyvernCenter.exe"), "running");
+        UpdateInstaller.CleanUp(install, Path.Combine(dir, "staging"), install);
+        Assert.True(File.Exists(Path.Combine(install, "WyvernCenter.exe")));
+        Assert.True(Directory.Exists(Path.Combine(install, "app-0.6.1")));
     }
 
-    /// <summary>Against the real GitHub release (64 MB): only when WYVERN_NET_TESTS=1.</summary>
+    [Fact]
+    public void Removes_a_placed_version_that_couldnt_start()
+    {
+        var folder = Path.Combine(dir, "install", "app-0.6.1");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "WyvernCenter.exe"), "new");
+        UpdateInstaller.Remove(Path.Combine(folder, "WyvernCenter.exe"));
+        Assert.False(Directory.Exists(folder));
+    }
+
+    /// <summary>
+    /// The real publish.ps1 output, zipped the way release.yml zips it, through the real checks: only when WYVERN_DIST
+    /// names a published folder (e.g. dist\WyvernCenter). Proves the PowerShell file list and the workflow's zip both
+    /// pass the app's verification.
+    /// </summary>
+    [Fact]
+    public async Task Published_folder_zipped_like_the_workflow_verifies()
+    {
+        if (Environment.GetEnvironmentVariable("WYVERN_DIST") is not { Length: > 0 } dist) return;
+        var version = System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.Combine(dist, AppManifest.ExeName));
+        var tag = $"v{version.FileMajorPart}.{version.FileMinorPart}.{version.FileBuildPart}";
+        Directory.CreateDirectory(dir);
+        var zipPath = Path.Combine(dir, "release.zip");
+        ZipFile.CreateFromDirectory(dist, zipPath, CompressionLevel.Optimal, includeBaseDirectory: false);
+        var zip = File.ReadAllBytes(zipPath);
+        File.Delete(zipPath);
+        var manifest = File.ReadAllBytes(Path.Combine(dist, AppManifest.FileName));
+        var (r, gh) = Release(zip, SignFolder(tag, manifest), tag);
+        using var d = Downloader(gh);
+        var folder = await d.DownloadAsync(r, dir, null, default);
+        Assert.Equal(AppManifest.Parse(Encoding.UTF8.GetString(manifest)).Count + 1, Directory.GetFiles(folder, "*", SearchOption.AllDirectories).Length);
+    }
+
+    /// <summary>Against the real GitHub release: only when WYVERN_NET_TESTS=1.</summary>
     [Fact]
     public async Task Real_github_release_downloads_and_verifies()
     {
         if (Environment.GetEnvironmentVariable("WYVERN_NET_TESTS") != "1") return;
         using var d = new UpdateDownloader("0.0.1"); // the real release key: the latest release must be signed
         var r = await d.LatestAsync(default);
-        var exe = await d.DownloadAsync(r, dir, null, default);
-        Assert.True(new FileInfo(exe).Length > 50_000_000);
+        var folder = await d.DownloadAsync(r, dir, null, default);
+        Assert.True(File.Exists(Path.Combine(folder, AppManifest.ExeName)));
     }
 
     /// <summary>Progress&lt;T&gt; posts to the thread pool; this one reports inline so the test can read it straight away.</summary>
     private sealed class SyncProgress(Action<int> report) : IProgress<int>
     {
         public void Report(int value) => report(value);
+    }
+}
+
+public class AppManifestTests : IDisposable
+{
+    private readonly string dir = Path.Combine(Path.GetTempPath(), "wyvern-manifest-test-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        try { Directory.Delete(dir, recursive: true); } catch { }
+    }
+
+    [Theory]
+    [InlineData("WyvernCenter.exe", true)]
+    [InlineData("runtimes/win-x64/native/a.dll", true)]
+    [InlineData("Microsoft.Win32.SystemEvents.dll", true)]
+    [InlineData("../evil.dll", false)]
+    [InlineData("a/../../evil.dll", false)]
+    [InlineData("/abs.dll", false)]
+    [InlineData("C:/x.dll", false)]
+    [InlineData("a\\b.dll", false)]
+    [InlineData("a//b.dll", false)]
+    [InlineData("./a.dll", false)]
+    [InlineData("trailing.", false)]
+    [InlineData("", false)]
+    public void Only_paths_that_stay_in_the_folder_are_safe(string path, bool safe) => Assert.Equal(safe, AppManifest.SafePath(path));
+
+    [Fact]
+    public void Builds_and_reads_back_the_list_of_a_folder()
+    {
+        var app = Path.Combine(dir, "app");
+        Directory.CreateDirectory(Path.Combine(app, "sub"));
+        File.WriteAllText(Path.Combine(app, "WyvernCenter.exe"), "exe");
+        File.WriteAllText(Path.Combine(app, "b.dll"), "b");
+        File.WriteAllText(Path.Combine(app, "sub", "c.dll"), "c");
+        File.WriteAllText(Path.Combine(app, AppManifest.FileName), "ignored");
+        var text = AppManifest.Build(app);
+        var entries = AppManifest.Parse(text);
+        Assert.Equal(new[] { "WyvernCenter.exe", "b.dll", "sub/c.dll" }, entries.Select(e => e.Path));
+        Assert.Equal(AppManifest.FileSha(Path.Combine(app, "b.dll")), entries[1].Sha256);
+    }
+
+    [Theory]
+    [InlineData("not a line\n")]
+    [InlineData("0000000000000000000000000000000000000000000000000000000000000000  a.dll\n")] // no exe
+    [InlineData("0000000000000000000000000000000000000000000000000000000000000000  WyvernCenter.exe\n0000000000000000000000000000000000000000000000000000000000000000  WyvernCenter.exe\n")]
+    [InlineData("0000000000000000000000000000000000000000000000000000000000000000  WyvernCenter.exe\n0000000000000000000000000000000000000000000000000000000000000000  WyvernCenter.manifest\n")]
+    public void Refuses_odd_lists(string text) => Assert.Throws<InvalidDataException>(() => AppManifest.Parse(text));
+
+    [Fact]
+    public void Install_copies_only_listed_files_and_checks_each()
+    {
+        var from = Path.Combine(dir, "from");
+        Directory.CreateDirectory(from);
+        File.WriteAllText(Path.Combine(from, "WyvernCenter.exe"), "exe");
+        File.WriteAllText(Path.Combine(from, "a.dll"), "a");
+        var manifest = AppManifest.Build(from);
+        File.WriteAllText(Path.Combine(from, "planted.dll"), "not listed");
+        var entries = AppManifest.Parse(manifest);
+        var to = Path.Combine(dir, "to");
+        AppManifest.CopyVerified(from, to, entries, Encoding.UTF8.GetBytes(manifest));
+        Assert.True(File.Exists(Path.Combine(to, "a.dll")));
+        Assert.True(File.Exists(Path.Combine(to, AppManifest.FileName)));
+        Assert.False(File.Exists(Path.Combine(to, "planted.dll")));
+
+        File.WriteAllText(Path.Combine(from, "a.dll"), "changed");
+        Assert.Throws<InvalidDataException>(() => AppManifest.CopyVerified(from, Path.Combine(dir, "to2"), entries, Encoding.UTF8.GetBytes(manifest)));
     }
 }

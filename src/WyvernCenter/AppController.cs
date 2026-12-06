@@ -248,7 +248,14 @@ public sealed class AppController : ApplicationContext
         // Nothing picked (first run or after Restore) stays nothing picked until the user chooses.
         var startProfile = Store.ActiveId is null ? null : AutoSwitch.OnPowerChange(null, onAcNow, AutoSwitchNow) ?? Store.ActiveId;
         lastOnAc = onAcNow;
-        if (startProfile is { } id && !Ec.ReadOnlyMode) UseProfile(id);
+        if (startProfile is { } id && !Ec.ReadOnlyMode) ApplyProfile(id);
+        tempTimer.Tick += (_, _) => { if (applied?.TempTargetC is not null || tempCapActive) hw.TryEnqueueOnce("temp", TempTick); };
+        tempTimer.Start();
+        autoTimer.Tick += (_, _) => AutoTick();
+        Settings.AutoProfiles ??= new AutoProfiles();
+        Settings.AutoProfiles.FixMissing(id => Store.Find(id) is not null);
+        if (Settings.AutoMode && (Store.ActiveId is null || Ec.ReadOnlyMode)) Settings.AutoMode = false; // nothing picked = Auto off too
+        if (Settings.AutoMode) StartAuto();
         ProfilesChanged += RebuildMain;
         hotkey.Pressed += CycleProfile;
         if (!demo) RegisterHotkey();
@@ -282,7 +289,12 @@ public sealed class AppController : ApplicationContext
             });
         if (CanUpdate)
         {
-            ThreadPool.QueueUserWorkItem(_ => UpdateInstaller.CleanUp(SecureStorage.InstallDir, UpdateStaging));
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                // The startup task follows this copy first, then the older copies it started can go.
+                if (SecureStorage.RunningInstalled && StartupTask.FollowRunningCopy() is { } moved) log.Append(moved);
+                UpdateInstaller.CleanUp(SecureStorage.InstallDir, UpdateStaging, SecureStorage.RunningInstalled ? SecureStorage.RunningDir : null);
+            });
             updateTimer.Tick += (_, _) => UpdateTick();
             updateTimer.Start();
         }
@@ -299,7 +311,7 @@ public sealed class AppController : ApplicationContext
     private bool balloonIsUpdate;
 
     /// <summary>Only the published single-file build, elevated, with the admin-only data folder, may replace itself.</summary>
-    public bool CanUpdate => IsAdmin && SecureStorage.Ready && SecureStorage.IsSingleFile;
+    public bool CanUpdate => IsAdmin && SecureStorage.Ready && SecureStorage.IsPublished;
     public ReleaseInfo? UpdateAvailable { get; private set; }
     public bool UpdateBusy { get; private set; }
     /// <summary>What Settings shows under Updates; empty until something happened in this session.</summary>
@@ -377,7 +389,6 @@ public sealed class AppController : ApplicationContext
         UpdateBusy = true;
         var version = release.Version.ToString(3);
         SetUpdateStatus($"Downloading {version}…", false);
-        var exeName = SecureStorage.RunningInstalled ? Path.GetFileName(Environment.ProcessPath!) : UpdateRelease.ExeName;
         try
         {
             using var downloader = new UpdateDownloader(Version);
@@ -385,18 +396,22 @@ public sealed class AppController : ApplicationContext
             var staged = await downloader.DownloadAsync(release, UpdateStaging, progress, CancellationToken.None);
             if (quitting) return; // quit during the download: never install behind the user's back
             SetUpdateStatus($"Installing {version}…", false);
-            var target = await Task.Run(() => UpdateInstaller.Swap(staged, SecureStorage.InstallDir, exeName));
-            log.Append($"update: {Version} -> {version} installed at {target}");
+            // The new version goes in its own folder next to this one; the startup task moves to it.
+            var running = SecureStorage.RunningInstalled ? SecureStorage.RunningDir : null;
+            var target = await Task.Run(() => UpdateInstaller.Place(staged, SecureStorage.InstallDir, release.Version, running));
+            var taskMoved = await Task.Run(() => StartupTask.PointAt(target));
+            log.Append($"update: {Version} -> {version} installed at {target}" + (taskMoved ? " (startup task follows it)" : ""));
             try
             {
-                var psi = new System.Diagnostics.ProcessStartInfo(target) { UseShellExecute = false, WorkingDirectory = SecureStorage.InstallDir };
+                var psi = new System.Diagnostics.ProcessStartInfo(target) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(target)! };
                 psi.ArgumentList.Add("--after-update");
                 System.Diagnostics.Process.Start(psi)?.Dispose();
             }
             catch (Exception ex)
             {
-                UpdateInstaller.RollBack(SecureStorage.InstallDir, exeName);
-                throw new IOException("the new version couldn't be started (" + ex.Message + "); the old one was put back.");
+                if (taskMoved && SecureStorage.RunningInstalled) StartupTask.PointAt(Environment.ProcessPath!);
+                try { UpdateInstaller.Remove(target); } catch { }
+                throw new IOException("the new version couldn't be started (" + ex.Message + "); this one stays.");
             }
             Quit();
         }
@@ -738,7 +753,16 @@ public sealed class AppController : ApplicationContext
         if (AppSettings.SaveError is { } error) Status = "Couldn't save settings: " + error;
     }
 
+    /// <summary>A profile picked by the user (tile, tray, hotkey, Edit profiles): this turns Auto mode off.</summary>
     public void UseProfile(string id)
+    {
+        if (Ec.ReadOnlyMode) return;
+        if (AutoOn) SetAuto(false, apply: false);
+        ApplyProfile(id);
+    }
+
+    /// <summary>Puts a profile in use without touching Auto mode (start-up, wake, edits, Auto mode itself).</summary>
+    private void ApplyProfile(string id)
     {
         if (Ec.ReadOnlyMode) return; // read-only means no writes at all, Windows settings included
         var p = Store.Get(id).Clone();
@@ -749,6 +773,7 @@ public sealed class AppController : ApplicationContext
         RunHw(p.Name, () =>
         {
             gpuWatcher.Limiter.Reset(); // a new profile starts from its own clock cap
+            tempGovernor.Reset();       // and from its own CPU clock (the applier writes it below)
             // While the fans are held at max (thermal failsafe or Max Cooling), apply the rest; release puts this
             // profile's curves back. Under the failsafe lock so an engage can't interleave its curve writes with ours.
             List<SetResult> results;
@@ -760,6 +785,15 @@ public sealed class AppController : ApplicationContext
                 if (holdFans) coolingHold.UserChangedFans();
                 results = applier.Apply(p, skipFans: holdFans).ToList();
             }
+            // The applier wrote this profile's own clock cap: the governor's is gone. If that step failed, keep it
+            // tracked so the next temperature tick puts the profile's cap back (or starts over from it).
+            if (results.Any(r => r.Setting == "maxClock" && r.Ok))
+            {
+                tempCapWritten = null;
+                tempCapActive = false;
+                tempCapPlan = null;
+            }
+            else if (tempCapWritten is not null) tempCapActive = true;
             if (SyncGpuClock(Ec.TryGet("gpuTemp")))
                 results.Add(gpuClock.LastResult switch
                 {
@@ -779,7 +813,7 @@ public sealed class AppController : ApplicationContext
         var errors = Store.Edit(id, change);
         if (errors.Count > 0) return errors;
         SaveProfiles();
-        if (Store.ActiveId == id) UseProfile(id); else Notify();
+        if (Store.ActiveId == id) ApplyProfile(id); else Notify();
         return errors;
     }
 
@@ -825,15 +859,16 @@ public sealed class AppController : ApplicationContext
     {
         var wasActive = Store.ActiveId == id;
         Store.Delete(id);
+        Settings.AutoProfiles?.FixMissing(x => Store.Find(x) is not null);
         Changed(null);
-        if (wasActive) UseProfile(Store.ActiveId!);
+        if (wasActive) ApplyProfile(Store.ActiveId!);
     }
 
     public void ResetProfile(string id)
     {
         Store.Reset(id);
         SaveProfiles();
-        if (Store.ActiveId == id) UseProfile(id); else Notify();
+        if (Store.ActiveId == id) ApplyProfile(id); else Notify();
     }
 
     private Profile Changed(Profile? p)
@@ -885,9 +920,10 @@ public sealed class AppController : ApplicationContext
         popup ??= new ProfilePopup();
         if (Ec.ReadOnlyMode) { popup.ShowMessage(null, "Read-only", "Run Wyvern Center as administrator to switch profiles."); return; }
         if (Store.NextInCycle(Store.ActiveId) is not { } id) { popup.ShowMessage(null, "No profiles in the hotkey cycle", "Tick \"In hotkey cycle\" in Edit profiles."); return; }
+        var wasAuto = AutoOn;
         UseProfile(id);
         var p = Store.Get(id);
-        popup.ShowMessage(p, p.Name, ProfileText.Summary(p));
+        popup.ShowMessage(p, p.Name, (wasAuto ? "Auto mode off · " : "") + ProfileText.Summary(p));
     }
 
     /// <summary>Stops the hotkey while Settings records a new combination (so pressing the old one doesn't switch).</summary>
@@ -1021,6 +1057,15 @@ public sealed class AppController : ApplicationContext
         if (!settingsForm.Visible) PlaceBeside(settingsForm, matchHeight: false);
         settingsForm.Show();
         settingsForm.Activate();
+    }
+
+    private AutoProfilesForm? autoForm;
+
+    public void ShowAutoProfiles()
+    {
+        if (autoForm is null || autoForm.IsDisposed) autoForm = new AutoProfilesForm(this);
+        autoForm.Show();
+        autoForm.Activate();
     }
 
     private VerifyForm? verifyForm;
@@ -1513,6 +1558,7 @@ public sealed class AppController : ApplicationContext
     {
         Store.ActiveId = null; // back to "nothing picked": Wyvern Center writes nothing until a profile is chosen again
         applied = null;
+        if (AutoOn) SetAuto(false, apply: false);
         Settings.ChargeLimit = null; // the original limit comes back and stays (not re-applied at start-up)
         var powerMode = Settings.OriginalPowerMode;
         SaveProfiles();
@@ -1542,6 +1588,10 @@ public sealed class AppController : ApplicationContext
             {
                 results.Add(new SetResult("gpuClock", SetOutcome.Failed, ex.Message));
             }
+            tempGovernor.Reset(); // the power plan's own values come back just below
+            tempCapWritten = null;
+            tempCapActive = false;
+            tempCapPlan = null;
             try { cpu.RestoreOriginals(); }
             catch (Exception ex) { results.Add(new SetResult("cpu", SetOutcome.Failed, ex.Message)); }
             if (powerMode is { } mode)
@@ -1644,7 +1694,8 @@ public sealed class AppController : ApplicationContext
                     var onAc = SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Offline;
                     var id = AutoSwitch.OnPowerChange(lastOnAc, onAc, AutoSwitchNow);
                     lastOnAc = onAc;
-                    if (id is not null && id != Store.ActiveId) UseProfile(id);
+                    if (AutoOn) AutoApply(); // charger and battery have their own Auto choices
+                    else if (id is not null && id != Store.ActiveId) ApplyProfile(id); // charger and battery have their own Auto choices
                     if (Settings.RefreshAuto) ApplyAutoRefresh();
                     Notify();
                 });
@@ -1660,7 +1711,7 @@ public sealed class AppController : ApplicationContext
                 break;
             case PowerModes.Resume:
                 // The EC can drop custom values across sleep; put the user's mode back.
-                Post(() => { if (Store.ActiveId is { } id) UseProfile(id); });
+                Post(() => { if (Store.ActiveId is { } id) ApplyProfile(id); });
                 break;
         }
     }
@@ -1852,9 +1903,175 @@ public sealed class AppController : ApplicationContext
         Store.OnBattery = onBatteryId;
         SaveProfiles();
         var onAcNow = SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Offline;
-        if (AutoSwitch.ProfileFor(onAcNow, AutoSwitchNow) is { } id && id != Store.ActiveId) UseProfile(id);
+        if (AutoSwitch.ProfileFor(onAcNow, AutoSwitchNow) is { } id && id != Store.ActiveId) ApplyProfile(id);
         Notify();
     }
+
+    // ---- Temperature target (hardware thread) -------------------------------------------------------
+    // Every 2 s while the profile in use has a target: the governor moves Windows' max CPU frequency between the
+    // profile's own cap and a floor. Each profile apply writes the profile's own cap and starts the governor afresh.
+
+    private readonly CpuTempGovernor tempGovernor = new();
+    private readonly System.Windows.Forms.Timer tempTimer = new() { Interval = CpuTempGovernor.TickSeconds * 1000 };
+    /// <summary>The governor cap last written to the power plan (null = the profile's own). Hardware thread.</summary>
+    private int? tempCapWritten;
+    /// <summary>A governor cap is (or may be) in force: read by the UI-thread timer to keep ticking until it's released.</summary>
+    private volatile bool tempCapActive;
+    /// <summary>The power plan the governor cap was written to. Hardware thread.</summary>
+    private Guid? tempCapPlan;
+
+    /// <summary>The clock the temperature target holds the CPU at now; null when it isn't lowering it.</summary>
+    public int? TempCapMhz => tempGovernor.Cap;
+
+    private void TempTick()
+    {
+        try
+        {
+            var p = applied;
+            // The user switched Windows power plan under a governor cap: give the old plan the profile's own cap back
+            // and start writing to the new one afresh.
+            if (p is not null && !Ec.ReadOnlyMode && tempCapWritten is not null && tempCapPlan is Guid old && WindowsCpuPower.ActivePlan() is Guid now && now != old)
+            {
+                cpu.SetMaxFrequencyOn(old, CpuClock.For(p?.MaxClockMhz, frequencyCapWorks: true).FreqMaxMhz);
+                tempCapWritten = null;
+                tempCapPlan = null;
+                tempCapActive = false;
+            }
+            // Restore, read-only, or the wizard measuring: no governor. (After Restore the plan's originals are back.)
+            if (p is null || Ec.ReadOnlyMode || verify is not null || p.TempTargetC is null)
+            {
+                ReleaseTempCap(p);
+                return;
+            }
+            var cap = tempGovernor.Step(p.TempTargetC, Ec.TryGet("cpuTemp"), p.MaxClockMhz ?? Presets.MaxMhz,
+                CpuTempGovernor.FloorFor(Presets.Hardware));
+            WriteTempCap(p, cap);
+        }
+        catch (Exception ex)
+        {
+            LogOnce("temperature target: " + ex.Message);
+        }
+    }
+
+    /// <summary>Writes the governor's cap (null = the profile's own) if it changed. Hardware thread.</summary>
+    private void WriteTempCap(Profile p, int? cap)
+    {
+        if (cap == tempCapWritten) return;
+        // Fail closed, like the applier: never change a plan whose originals Restore couldn't put back.
+        cpu.SaveOriginalsIfMissing();
+        cpu.SetMaxFrequency(cap ?? CpuClock.For(p.MaxClockMhz, frequencyCapWorks: true).FreqMaxMhz);
+        tempCapWritten = cap;
+        tempCapPlan = cap is null ? null : WindowsCpuPower.ActivePlan();
+        tempCapActive = cap is not null;
+        Notify();
+    }
+
+    /// <summary>Puts the profile's own clock cap back if the governor had lowered it, and forgets its state. Hardware thread.</summary>
+    private void ReleaseTempCap(Profile? p)
+    {
+        tempGovernor.Reset();
+        if (tempCapWritten is null) { tempCapActive = false; tempCapPlan = null; return; }
+        try
+        {
+            if (p is not null && !Ec.ReadOnlyMode) WriteTempCap(p, null);
+        }
+        catch (Exception ex)
+        {
+            log.Append("temperature target release: " + ex.Message);
+        }
+        finally
+        {
+            tempCapWritten = null;
+            tempCapActive = false;
+            tempCapPlan = null;
+        }
+    }
+
+    // ---- Auto mode (UI thread) ------------------------------------------------------------------------
+    // Every 2 s: cheap readings (input idle time, CPU use, full-screen state) → an activity → that activity's profile
+    // for the charger or battery. Picking a profile by hand turns it off. Never on in read-only mode.
+
+    private readonly ActivitySources activitySources = new();
+    private readonly ActivityDetector activity = new();
+    private readonly System.Windows.Forms.Timer autoTimer = new() { Interval = 2000 };
+    private readonly System.Diagnostics.Stopwatch autoClock = new();
+
+    public bool AutoOn => Settings.AutoMode;
+    public Activity AutoActivity => activity.Current;
+    /// <summary>"Working · 1.4 cores busy" style: what Auto mode sees and why.</summary>
+    public string AutoReason => activity.Reason;
+    public AutoProfiles AutoChoices => Settings.AutoProfiles ??= new AutoProfiles();
+
+    public static string ActivityName(Activity a) => a switch
+    {
+        Activity.Away => "Away", Activity.Light => "Light use", Activity.Working => "Working", _ => "Gaming",
+    };
+
+    public void SetAuto(bool on) => SetAuto(on, apply: true);
+
+    private void SetAuto(bool on, bool apply)
+    {
+        if (on && Ec.ReadOnlyMode) return;
+        Settings.AutoMode = on;
+        Settings.Save();
+        if (on)
+        {
+            StartAuto();
+            if (apply) AutoApply();
+        }
+        else autoTimer.Stop();
+        Notify();
+    }
+
+    private void StartAuto()
+    {
+        activity.Reset(Activity.Light);
+        activitySources.Read(); // primes the CPU-time reading
+        autoClock.Restart();
+        autoTimer.Start();
+    }
+
+    /// <summary>Changes which profile an activity uses (Auto mode's window); applies at once if that's the one in effect.</summary>
+    public void SetAutoChoice(Activity a, bool onAc, string profileId)
+    {
+        AutoChoices.Set(a, onAc, profileId);
+        Settings.Save();
+        if (AutoOn) AutoApply();
+        Notify();
+    }
+
+    private void AutoTick()
+    {
+        if (!AutoOn || quitting) return;
+        if (Ec.ReadOnlyMode) { SetAuto(false, apply: false); return; }
+        if (verify is not null) return; // the laptop check measures and changes settings itself: never switch under it
+        try
+        {
+            var dt = Math.Clamp(autoClock.Elapsed.TotalSeconds, 0.5, 30);
+            autoClock.Restart();
+            var changed = activity.Update(activitySources.Read(), dt);
+            if (changed is not null) log.Append($"auto: {activity.Current} ({activity.Reason})");
+            AutoApply();
+        }
+        catch (Exception ex)
+        {
+            LogOnce("auto mode: " + ex.Message);
+        }
+    }
+
+    /// <summary>Puts the current activity's profile in use if it isn't already.</summary>
+    private void AutoApply()
+    {
+        if (!AutoOn || Ec.ReadOnlyMode || verify is not null) return;
+        var onAc = SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Offline;
+        var id = AutoChoices.For(activity.Current, onAc);
+        if (Store.Find(id) is null) return;
+        if (id != Store.ActiveId) ApplyProfile(id);
+        else if (activity.Reason != autoShown) Notify(); // the window's Auto line; nothing to redraw otherwise
+        autoShown = activity.Reason;
+    }
+
+    private string autoShown = "";
 
     // ---- Tray -------------------------------------------------------------------------------
 
@@ -1886,7 +2103,7 @@ public sealed class AppController : ApplicationContext
         tray.Icon = TrayIcon;
         var t = LastSensors.CpuTemp;
         var w = LastSample?.CpuW;
-        var text = $"Wyvern Center · {ActiveProfile?.Name ?? "no profile picked"}" + (t is > 0 ? $" · CPU {t}°C" : "") + (w is double ww ? $" {ww:F0} W" : "");
+        var text = $"Wyvern Center · {(AutoOn ? "Auto: " : "")}{ActiveProfile?.Name ?? "no profile picked"}" + (t is > 0 ? $" · CPU {t}°C" : "") + (w is double ww ? $" {ww:F0} W" : "");
         tray.Text = text.Length > 63 ? text[..63] : text;
     }
 
@@ -1897,6 +2114,12 @@ public sealed class AppController : ApplicationContext
         if (UpdateAvailable is { } update)
             menu.Items.Add(new ToolStripMenuItem($"Update to {update.Version.ToString(3)}", null, (_, _) => InstallUpdate()) { Enabled = !UpdateBusy });
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(new ToolStripMenuItem("Auto mode", null, (_, _) => SetAuto(!AutoOn))
+        {
+            Checked = AutoOn,
+            Enabled = !Ec.ReadOnlyMode,
+            ToolTipText = "Picks the profile from what you're doing (away, light use, work, games)",
+        });
         foreach (var p in Store.Profiles)
         {
             var id = p.Id;
@@ -1931,6 +2154,9 @@ public sealed class AppController : ApplicationContext
         // The software power limiter may have stepped the clock lock down: leave the profile's own cap behind instead.
         hw.Enqueue(() => { gpuWatcher.Limiter.Reset(); SyncGpuClock(Ec.TryGet("gpuTemp")); });
         hw.Enqueue(() => { if (verify is not null) EndVerifyNow(null); }); // a test change never outlives the app
+        hw.Enqueue(() => ReleaseTempCap(applied)); // never leave the temperature target's lowered clock behind
+        tempTimer.Stop();
+        autoTimer.Stop();
         // Max Cooling ends with the app: put the fans back rather than leave them at full speed.
         hw.Enqueue(() =>
         {

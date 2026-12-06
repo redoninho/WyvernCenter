@@ -23,6 +23,9 @@ public sealed class UiLayout
 
     public int S(int value) => Theme.S(value);
 
+    /// <summary>Draw the coloured bar before each header (off where the sections are cards with their own bar).</summary>
+    public bool HeaderBars { get; set; } = true;
+
     private ToolTip? tips;
 
     /// <summary>One tooltip per window, quick to appear: the info icons show their text on hover, no click needed.</summary>
@@ -48,8 +51,8 @@ public sealed class UiLayout
         var w = TextRenderer.MeasureText(title.Text, title.Font).Width;
         var icon = new Label
         {
-            Text = Glyphs.Info,
-            Font = Theme.IconFont(10f),
+            Text = "?",
+            Font = Theme.UiFont(9f),
             ForeColor = Theme.ForeDim,
             Bounds = new Rectangle(title.Left + w + S(2), title.Top, S(22), title.Height),
             TextAlign = ContentAlignment.MiddleLeft,
@@ -80,19 +83,19 @@ public sealed class UiLayout
 
     public (Label Title, Label Right) Header(string glyph, string text)
     {
-        int h = S(28);
+        int h = S(30);
+        // Terminal section header: a peach bar, then the title in bold (lower-case, like OpenCode's sidebar).
         var icon = new Label
         {
-            Text = glyph,
-            Font = Theme.IconFont(13f),
-            Bounds = new Rectangle(Pad - S(2), Y, S(28), h),
-            TextAlign = ContentAlignment.MiddleLeft,
+            Visible = HeaderBars,
+            BackColor = Theme.Accent,
+            Bounds = new Rectangle(Pad, Y + S(8), S(3), h - S(16)),
         };
-        var title = new Label
+        var title = new LowerLabel
         {
             Text = text,
             Font = Theme.UiFont(10.5f, FontStyle.Bold),
-            Bounds = new Rectangle(Pad + S(26), Y, Width / 2 + S(20), h),
+            Bounds = new Rectangle(HeaderBars ? Pad + S(11) : Pad, Y, Width / 2 + S(20), h),
             TextAlign = ContentAlignment.MiddleLeft,
             AutoEllipsis = true,
             UseMnemonic = false,
@@ -116,7 +119,7 @@ public sealed class UiLayout
         right.TextChanged += (_, _) => Fit();
         Fit();
         right.Resize += (_, _) => { if (right.Width > 0 && right.Text.Length > 0) title.Width = Math.Max(S(40), right.Left - title.Left - S(6)); };
-        Y += S(31);
+        Y += S(32);
         return (title, right);
     }
 
@@ -168,8 +171,8 @@ public sealed class UiLayout
         int h = S(height);
         var icon = new Label
         {
-            Text = glyph,
-            Font = Theme.IconFont(10f),
+            Text = "!",
+            Font = Theme.UiFont(10f, FontStyle.Bold),
             ForeColor = color,
             Bounds = new Rectangle(Pad, Y, S(20), h),
             TextAlign = ContentAlignment.MiddleLeft,
@@ -198,5 +201,17 @@ public sealed class UiLayout
             Font = Theme.UiFont(size),
             TextAlign = ContentAlignment.MiddleLeft,
         }, height);
+    }
+}
+
+/// <summary>A label that shows its text lower-case (section titles), while code keeps setting it normally.</summary>
+public sealed class LowerLabel : Label
+{
+    public override string Text
+    {
+        get => base.Text;
+#pragma warning disable CS8765
+        set => base.Text = value?.ToLowerInvariant() ?? "";
+#pragma warning restore CS8765
     }
 }

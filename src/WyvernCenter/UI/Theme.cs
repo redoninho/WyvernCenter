@@ -3,10 +3,20 @@ using System.Runtime.InteropServices;
 
 namespace WyvernCenter.UI;
 
-/// <summary>Palette matching G-Helper's dark theme.</summary>
+/// <summary>Palette and type of the OpenCode terminal theme (sst/opencode "opencode" dark).</summary>
 public static class Theme
 {
-    // Accents
+    // OpenCode palette
+    public static readonly Color Peach = Color.FromArgb(0xfa, 0xb2, 0x83);   // primary
+    public static readonly Color Blue = Color.FromArgb(0x5c, 0x9c, 0xf5);    // secondary
+    public static readonly Color Purple = Color.FromArgb(0x9d, 0x7c, 0xd8);  // accent
+    public static readonly Color Red = Color.FromArgb(0xe0, 0x6c, 0x75);
+    public static readonly Color Orange = Color.FromArgb(0xf5, 0xa7, 0x42);
+    public static readonly Color Green = Color.FromArgb(0x7f, 0xd8, 0x8f);
+    public static readonly Color Yellow = Color.FromArgb(0xe5, 0xc0, 0x7b);
+    public static readonly Color Cyan = Color.FromArgb(0x56, 0xb6, 0xc2);
+
+    // Profile colours
     public static readonly Color Eco = Color.FromArgb(6, 180, 138);
     public static readonly Color Standard = Color.FromArgb(58, 174, 239);
     public static readonly Color Turbo = Color.FromArgb(255, 32, 32);
@@ -15,21 +25,25 @@ public static class Theme
 
     // Colour roles (one meaning each): every normal control uses Accent; blue is only for CPU things, red only for
     // GPU things; Warn is for warning/error text.
-    public static readonly Color Accent = Color.FromArgb(232, 17, 35);    // MSI red
+    public static readonly Color Accent = Color.FromArgb(232, 17, 35); // MSI red (Wyvern Center's own colours)
     public static readonly Color Cpu = Color.FromArgb(58, 174, 239);
     public static readonly Color Gpu = Color.FromArgb(230, 40, 40);
-    public static readonly Color InUse = Color.FromArgb(6, 200, 120);     // "in use" marker
+    public static readonly Color InUse = Color.FromArgb(6, 200, 120);
     public static readonly Color Warn = Color.FromArgb(255, 150, 40);
 
-    // Surfaces
-    public static readonly Color ButtonMain = Color.FromArgb(46, 46, 46);
-    public static readonly Color ButtonSecond = Color.FromArgb(36, 36, 36);
-    public static readonly Color FormBack = Color.FromArgb(28, 28, 28);
+    // Surfaces: background #0a0a0a, panel #141414, element #1e1e1e
+    public static readonly Color ButtonMain = Color.FromArgb(40, 40, 40);
+    public static readonly Color ButtonSecond = Color.FromArgb(30, 30, 30);
+    public static readonly Color FormBack = Color.FromArgb(17, 17, 17);
+    public static readonly Color Panel = Color.FromArgb(24, 24, 24);
     public static readonly Color ForeMain = Color.FromArgb(240, 240, 240);
-    public static readonly Color ForeDim = Color.FromArgb(150, 150, 150);
-    public static readonly Color BorderMain = Color.FromArgb(55, 55, 55);
-    public static readonly Color BorderSecond = Color.FromArgb(42, 42, 42);
+    public static readonly Color ForeDim = Color.FromArgb(160, 160, 160);
+    public static readonly Color BorderMain = Color.FromArgb(72, 72, 72);
+    public static readonly Color BorderSecond = Color.FromArgb(50, 50, 50);
     public static readonly Color Track = Color.FromArgb(70, 70, 70);
+
+    public static readonly string MonoName =
+        FontFamily.Families.Any(f => f.Name == "Cascadia Mono") ? "Cascadia Mono" : "Consolas";
 
     public static readonly string IconFontName =
         FontFamily.Families.Any(f => f.Name == "Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
@@ -44,15 +58,28 @@ public static class Theme
     public static int S(int value) => (int)Math.Round(value * UserScale);
 
     public static Font IconFont(float size) => new(IconFontName, size * UserScale);
-    public static Font UiFont(float size, FontStyle style = FontStyle.Regular) => new("Segoe UI", size * UserScale, style);
+    /// <summary>Everything is set in the terminal font, a touch smaller than the old Segoe sizes (mono runs wide).</summary>
+    public static Font UiFont(float size, FontStyle style = FontStyle.Regular) => new(MonoName, size * 0.95f * UserScale, style);
+
+    /// <summary>Mixes <paramref name="c"/> into <paramref name="back"/> (amount 0..1): soft tints for selected things.</summary>
+    public static Color Blend(Color c, Color back, float amount) => Color.FromArgb(
+        (int)(back.R + (c.R - back.R) * amount), (int)(back.G + (c.G - back.G) * amount), (int)(back.B + (c.B - back.B) * amount));
+
+    /// <summary>Paints what is behind a control: its parent's picture (the logo watermark) if it has one, else its colour.</summary>
+    public static void ClearToParent(Graphics g, Control c)
+    {
+        if (c.Parent?.BackgroundImage is not null) ButtonRenderer.DrawParentBackground(g, c.ClientRectangle, c);
+        else g.Clear(c.Parent?.BackColor ?? FormBack);
+    }
 
     public static Color Lighten(Color c, int amount) =>
         Color.FromArgb(c.A, Math.Min(255, c.R + amount), Math.Min(255, c.G + amount), Math.Min(255, c.B + amount));
 
     public static GraphicsPath RoundRect(RectangleF r, float radius)
     {
+        // Terminal look: no rounded corners anywhere.
         var path = new GraphicsPath();
-        float d = radius * 2;
+        float d = 0 * radius;
         if (d <= 0) { path.AddRectangle(r); return path; }
         path.AddArc(r.X, r.Y, d, d, 180, 90);
         path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
@@ -76,7 +103,15 @@ public static class Theme
     {
         int on = 1;
         DwmSetWindowAttribute(handle, 20, ref on, sizeof(int)); // DWMWA_USE_IMMERSIVE_DARK_MODE
+        // Windows 11: title bar and frame in the terminal's own colours, square corners.
+        int caption = ColorRef(FormBack), border = ColorRef(BorderSecond), text = ColorRef(ForeDim), square = 1;
+        DwmSetWindowAttribute(handle, 35, ref caption, sizeof(int)); // DWMWA_CAPTION_COLOR
+        DwmSetWindowAttribute(handle, 34, ref border, sizeof(int));  // DWMWA_BORDER_COLOR
+        DwmSetWindowAttribute(handle, 36, ref text, sizeof(int));    // DWMWA_TEXT_COLOR
+        DwmSetWindowAttribute(handle, 33, ref square, sizeof(int));  // DWMWA_WINDOW_CORNER_PREFERENCE = do not round
     }
+
+    static int ColorRef(Color c) => c.R | (c.G << 8) | (c.B << 16);
 }
 
 /// <summary>Segoe Fluent Icons codepoints.</summary>

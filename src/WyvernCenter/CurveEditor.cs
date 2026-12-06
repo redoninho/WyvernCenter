@@ -87,7 +87,7 @@ public sealed class CurveEditor : Control
         get
         {
             var px = Theme.Px(this);
-            int l = (int)(44 * px), t = (int)(26 * px), r = (int)((ShowsRpm ? 46 : 24) * px), b = (int)(26 * px);
+            int l = (int)(44 * px), t = (int)(30 * px), r = (int)((ShowsRpm ? 46 : 24) * px), b = (int)(26 * px);
             return new Rectangle(l, t, Width - l - r, Height - t - b);
         }
     }
@@ -115,35 +115,65 @@ public sealed class CurveEditor : Control
             g.DrawString(Title, title, fore, p.Left, 4 * px);
 
         var showsRpm = ShowsRpm;
+        // Quiet grid: faint lines, labels muted; the plot area a shade darker than the card.
+        using (var plotBack = new SolidBrush(Theme.Blend(Color.Black, BackColor, 0.25f)))
+            g.FillRectangle(plotBack, p);
+        using var faint = new Pen(Color.FromArgb(60, Theme.ForeDim), 1f) { DashStyle = DashStyle.Dot };
+        var right = new StringFormat { Alignment = StringAlignment.Far };
         for (var pct = 0; pct <= 100; pct += 25)
         {
             var y = p.Bottom - p.Height * (pct / 100f);
-            g.DrawLine(grid, p.Left, y, p.Right, y);
-            g.DrawString($"{pct}%", small, dim, 4 * px, y - 8 * px);
+            g.DrawLine(pct == 0 ? grid : faint, p.Left, y, p.Right, y);
+            g.DrawString($"{pct}%", small, dim, new RectangleF(0, y - 8 * px, p.Left - 6 * px, 16 * px), right);
             if (showsRpm && pct > 0 && Rpm(ValueAt(pct)) is int rpm) g.DrawString($"{Math.Round(rpm / 100.0) * 100:F0}", small, dim, p.Right + 5 * px, y - 8 * px);
         }
         if (showsRpm) g.DrawString("RPM", small, dim, p.Right + 5 * px, p.Bottom - 8 * px);
         for (var t = 0; t <= MaxTemp; t += 20)
         {
             var x = p.Left + p.Width * (t / (float)MaxTemp);
-            g.DrawLine(grid, x, p.Top, x, p.Bottom);
-            g.DrawString($"{t}°", small, dim, x - 8 * px, p.Bottom + 4 * px);
+            if (t > 0) g.DrawLine(faint, x, p.Top, x, p.Bottom);
+            g.DrawString($"{t}°C", small, dim, x - 10 * px, p.Bottom + 5 * px);
         }
 
         var pts = Enumerable.Range(0, 6).Select(PointAt).ToArray();
         var accent = dimmed ? Theme.Lighten(Theme.Track, 20) : Accent;
-        using var line = new Pen(accent, 2.5f * px);
+        // Above the hottest point the firmware holds that speed: show it as a dashed run to the right edge.
+        var tail = new PointF(p.Right, pts[^1].Y);
+        // Soft fill under the curve, fading towards the bottom.
+        using (var area = new GraphicsPath())
+        {
+            area.AddLine(pts[0].X, p.Bottom, pts[0].X, pts[0].Y);
+            area.AddLines(pts);
+            area.AddLine(pts[^1], tail);
+            area.AddLine(tail.X, tail.Y, tail.X, p.Bottom);
+            area.CloseFigure();
+            using var shade = new LinearGradientBrush(new PointF(0, p.Top), new PointF(0, p.Bottom),
+                Color.FromArgb(dimmed ? 25 : 70, accent), Color.FromArgb(0, accent));
+            g.FillPath(shade, area);
+        }
+        using (var held = new Pen(Color.FromArgb(150, accent), 2f * px) { DashStyle = DashStyle.Dash })
+            g.DrawLine(held, pts[^1], tail);
+        using var line = new Pen(accent, 2.5f * px) { LineJoin = LineJoin.Round };
         g.DrawLines(line, pts);
         using var fill = new SolidBrush(accent);
+        using var ring = new SolidBrush(BackColor);
         using var fore2 = new SolidBrush(ForeColor);
+        using var chip = new SolidBrush(Color.FromArgb(230, Theme.ButtonMain));
         for (var i = 0; i < pts.Length; i++)
         {
-            var r = (i == drag ? 7 : 5) * px;
+            var big = i == drag || i == hoverPoint;
+            var r = (big ? 7.5f : 5.5f) * px;
+            g.FillEllipse(ring, pts[i].X - r - 2 * px, pts[i].Y - r - 2 * px, 2 * r + 4 * px, 2 * r + 4 * px);
             g.FillEllipse(fill, pts[i].X - r, pts[i].Y - r, 2 * r, 2 * r);
             if (dimmed) continue;
-            var text = i == drag && Rpm(speeds[i]) is int seen ? $"{FanPercent.Of(speeds[i])} · ≈{Math.Round(seen / 100.0) * 100:F0} RPM" : $"{FanPercent.Of(speeds[i])}";
-            var x = Math.Min(pts[i].X - 8 * px, p.Right - g.MeasureString(text, small).Width);
-            g.DrawString(text, small, fore2, x, pts[i].Y - 20 * px);
+            var text = big && Rpm(speeds[i]) is int seen
+                ? $"{thresholds[i]}°C · {FanPercent.Of(speeds[i])}% · ≈{Math.Round(seen / 100.0) * 100:F0} RPM"
+                : big ? $"{thresholds[i]}°C · {FanPercent.Of(speeds[i])}%" : $"{FanPercent.Of(speeds[i])}%";
+            var size = g.MeasureString(text, small);
+            var x = Math.Clamp(pts[i].X - size.Width / 2, p.Left, p.Right - size.Width);
+            var y = Math.Max(p.Top - 2 * px, pts[i].Y - r - size.Height - 5 * px);
+            if (big) g.FillRectangle(chip, x - 3 * px, y, size.Width + 6 * px, size.Height);
+            g.DrawString(text, small, big ? fore2 : dim, x, y);
         }
 
         if (live is { } lv && lv.Temp > 0)
@@ -188,9 +218,26 @@ public sealed class CurveEditor : Control
         MoveTo(e.Y);
     }
 
+    /// <summary>The point under the mouse (drawn larger, with its temperature): -1 when none.</summary>
+    private int hoverPoint = -1;
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if (drag >= 0 && e.Button == MouseButtons.Left) MoveTo(e.Y);
+        if (drag >= 0 && e.Button == MouseButtons.Left) { MoveTo(e.Y); return; }
+        var near = -1;
+        var px = Theme.Px(this);
+        for (var i = 0; i < 6 && !dimmed; i++)
+        {
+            var pt = PointAt(i);
+            if (Math.Abs(pt.X - e.X) < 14 * px && Math.Abs(pt.Y - e.Y) < 14 * px) { near = i; break; }
+        }
+        if (near != hoverPoint) { hoverPoint = near; Cursor = near >= 0 ? Cursors.SizeNS : dimmed && !lockedClickable ? Cursors.Default : Cursors.Hand; Invalidate(); }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (hoverPoint >= 0) { hoverPoint = -1; Invalidate(); }
     }
 
     protected override void OnMouseUp(MouseEventArgs e)

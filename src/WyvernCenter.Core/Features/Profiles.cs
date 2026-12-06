@@ -57,6 +57,11 @@ public sealed class Profile
     public int? GpuMaxClockMhz { get; set; }
     /// <summary>Software GPU power cap in watts (the limiter lowers the clock to stay under it); null = no limit.</summary>
     public int? GpuPowerW { get; set; }
+    /// <summary>
+    /// Temperature target in °C: Wyvern lowers the CPU clock (within <see cref="MaxClockMhz"/>) to hold the CPU near it,
+    /// while the fans follow the curve as usual. Null = off.
+    /// </summary>
+    public int? TempTargetC { get; set; }
     /// <summary>Whether the profile hotkey steps through this profile; null = the preset's default (custom: no).</summary>
     public bool? InCycle { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public bool IsInCycle => InCycle ?? Presets.DefaultInCycle(Id);
@@ -65,7 +70,7 @@ public sealed class Profile
     {
         Id = Id, Name = Name, BuiltIn = BuiltIn, MaxClockMhz = MaxClockMhz, Turbo = Turbo, Firmware = Firmware, Windows = Windows,
         CpuCurve = (int[])CpuCurve.Clone(), GpuCurve = (int[])GpuCurve.Clone(),
-        GpuMaxClockMhz = GpuMaxClockMhz, GpuPowerW = GpuPowerW, InCycle = InCycle,
+        GpuMaxClockMhz = GpuMaxClockMhz, GpuPowerW = GpuPowerW, TempTargetC = TempTargetC, InCycle = InCycle,
     };
 
     public static CpuBoost BoostFor(Turbo t) => t switch { Turbo.Off => CpuBoost.Off, Turbo.Efficient => CpuBoost.Efficient, _ => CpuBoost.Aggressive };
@@ -249,6 +254,8 @@ public sealed class ProfileStore
             errors.Add($"GPU max clock must be {hw.GpuMinMhz}–{hw.GpuCapMaxMhz} MHz in 50 MHz steps, or no cap.");
         if (p.GpuPowerW is int gw && (gw < hw.GpuMinW || gw > hw.GpuMaxW))
             errors.Add($"GPU power must be {hw.GpuMinW}–{hw.GpuMaxW} W, or no limit.");
+        if (p.TempTargetC is int tc && (tc < CpuTempGovernor.MinTargetC || tc > CpuTempGovernor.MaxTargetC))
+            errors.Add($"Temperature target must be {CpuTempGovernor.MinTargetC}–{CpuTempGovernor.MaxTargetC} °C, or off.");
         if (rules is not null)
         {
             errors.AddRange(FanCurveRules.Validate(p.CpuCurve, rules).Select(e => "CPU fan: " + e));
@@ -303,6 +310,7 @@ public sealed class ProfileStore
         if (_hw.HasGpu && p.GpuMaxClockMhz is int g) p.GpuMaxClockMhz = g > _hw.GpuCapMaxMhz ? null : Math.Max(_hw.GpuMinMhz, g / 50 * 50);
         if (_hw.HasGpu && p.GpuPowerW is int w) p.GpuPowerW = w > _hw.GpuMaxW ? null : Math.Max(_hw.GpuMinW, w);
         if (p.Turbo == Turbo.Off && (p.MaxClockMhz is null || p.MaxClockMhz > _hw.CpuBaseMhz)) p.MaxClockMhz = _hw.CpuBaseMhz;
+        if (p.TempTargetC is int tc) p.TempTargetC = Math.Clamp(tc, CpuTempGovernor.MinTargetC, CpuTempGovernor.MaxTargetC);
         return p;
     }
 }

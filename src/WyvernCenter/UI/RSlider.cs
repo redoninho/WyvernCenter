@@ -69,22 +69,19 @@ public class RSlider : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? Theme.FormBack);
+        Theme.ClearToParent(g, this);
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
-        float cy = Height / 2f, x = ValueToX(value), t = 4 * Dpi;
-
-        using (var pen = new Pen(Theme.Track, t) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            g.DrawLine(pen, TrackLeft, cy, TrackRight, cy);
-        using (var pen = new Pen(Accent, t) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            g.DrawLine(pen, TrackLeft, cy, x, cy);
-
-        float r = ThumbRadius;
-        using (var ring = new SolidBrush(Theme.ButtonMain))
-            g.FillEllipse(ring, x - r, cy - r, r * 2, r * 2);
-        float ri = r - 2.5f * Dpi;
-        using (var fill = new SolidBrush(Focused ? Theme.Lighten(Accent, 25) : Accent))
-            g.FillEllipse(fill, x - ri, cy - ri, ri * 2, ri * 2);
+        // Terminal gauge: a thin muted rule, the filled part in the accent, a square block for the thumb.
+        g.SmoothingMode = SmoothingMode.None;
+        float cy = Height / 2f, x = ValueToX(value), t = Math.Max(2, 2 * Dpi);
+        using (var b = new SolidBrush(Theme.Track))
+            g.FillRectangle(b, TrackLeft, cy - t / 2, TrackRight - TrackLeft, t);
+        using (var b = new SolidBrush(Enabled ? Accent : Theme.BorderMain))
+            g.FillRectangle(b, TrackLeft, cy - t / 2, x - TrackLeft, t);
+        float w = ThumbRadius * 0.9f, h = ThumbRadius * 1.7f;
+        using (var fill = new SolidBrush(!Enabled ? Theme.BorderMain : Focused ? Theme.Lighten(Accent, 25) : Accent))
+            g.FillRectangle(fill, x - w / 2, cy - h / 2, w, h);
     }
 
     protected override void OnMouseDown(MouseEventArgs e)

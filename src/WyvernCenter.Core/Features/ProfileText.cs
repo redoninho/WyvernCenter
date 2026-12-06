@@ -14,6 +14,13 @@ public static class ProfileText
         "How fast each fan runs at each temperature point (the points are set by the laptop's firmware). Drag a point up = cooler but louder. " +
         "The last point is where the fan reaches full speed.";
 
+    public const string TempTargetHelp =
+        "Keeps the CPU at about this temperature by lowering its clock when it gets hotter (never above the max clock above). " +
+        "The fans still follow this profile's curve, so a quiet curve plus a target = quiet and cool, at the cost of speed under load. " +
+        "Expect a few degrees either way, and short peaks when heavy work starts. The thermal failsafe (95 °C) stays on regardless.";
+
+    public static string TempTargetLabel(int? c) => c is int t ? $"Hold about {t} °C" : "Off";
+
     public const string CycleHelp = "Whether the profile hotkey steps through this profile.";
 
     public static string GpuClockLabel(int? mhz) => mhz is int m ? $"{m} MHz" : $"No cap ({Presets.GpuTopMhz} MHz)";
@@ -28,7 +35,7 @@ public static class ProfileText
 
     /// <summary>One line for the hotkey popup: CPU clock, turbo, GPU clock and power.</summary>
     public static string Summary(Profile p) =>
-        $"{(p.MaxClockMhz is int c ? $"CPU up to {c / 1000.0:F1} GHz" : "CPU no limit")} · {TurboName(p.Turbo)} · {Gpu(p)}";
+        $"{(p.MaxClockMhz is int c ? $"CPU up to {c / 1000.0:F1} GHz" : "CPU no limit")}{(p.TempTargetC is int t ? $", ≤{t} °C" : "")} · {TurboName(p.Turbo)} · {Gpu(p)}";
 
     public static string ClockLabel(int? mhz) => mhz is int m ? $"{m / 1000.0:F1} GHz" : $"No limit ({Presets.MaxMhz / 1000.0:F1} GHz)";
 
@@ -66,7 +73,7 @@ public static class ProfileText
     };
 
     public static string Cpu(Profile p) =>
-        $"{(p.MaxClockMhz is int m ? $"Up to {m / 1000.0:F1} GHz" : "No clock limit")} · {TurboName(p.Turbo)} · {FirmwareName(p.Firmware)} · {WindowsName(p.Windows)}";
+        $"{(p.MaxClockMhz is int m ? $"Up to {m / 1000.0:F1} GHz" : "No clock limit")}{(p.TempTargetC is int t ? $" · hold {t} °C" : "")} · {TurboName(p.Turbo)} · {FirmwareName(p.Firmware)} · {WindowsName(p.Windows)}";
 
     /// <summary>The CPU fan curve from its first to its last point (the temperatures differ per laptop).</summary>
     public static string Fans(Profile p) => $"Fans {FanPercent.Of(p.CpuCurve[0])}% → {FanPercent.Of(p.CpuCurve[5])}%";

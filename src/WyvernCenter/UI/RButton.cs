@@ -26,6 +26,9 @@ public class RButton : Button
     public Color? PillBack { get; set; }
     public Color? PillFore { get; set; }
 
+    /// <summary>Optional outline for a filled pill.</summary>
+    public Color? PillBorder { get; set; }
+
     public RButton()
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
@@ -43,70 +46,115 @@ public class RButton : Button
     protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
     protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
 
+    /// <summary>A key hint drawn small and muted at the right (e.g. the number key that picks this profile).</summary>
+    public string? Hint { get; set; }
+
+    /// <summary>Labels are shown lower-case, like the terminal UI they copy.</summary>
+    public bool KeepCase { get; set; }
+
     protected override void OnPaint(PaintEventArgs e)
     {
+        // OpenCode terminal look: flat square cells, no icons. Selected = filled with its colour, dark text
+        // (like OpenCode's highlighted list row). A coloured left bar marks the item's own colour (profiles).
         var g = e.Graphics;
         float s = Theme.Px(this);
-        g.Clear(Parent?.BackColor ?? Theme.FormBack);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var parentBack = Parent?.BackColor ?? Theme.FormBack;
+        Theme.ClearToParent(g, this);
+        string label = KeepCase ? Text : Text.ToLowerInvariant();
 
-        Color back = Secondary ? Theme.ButtonSecond : Theme.ButtonMain;
-        if (Pill && activated) back = BorderColor;
-        if (Pill && PillBack is Color own) back = own;
-        if (down) back = Theme.Lighten(back, 18);
-        else if (hover) back = Theme.Lighten(back, 10);
+        if (Pill && PillFore is Color pillText && PillBack is Color pillFill)
+        {
+            // Filled brand button (support links): its own colours, a touch lighter on hover.
+            var fillColor = down ? Theme.Lighten(pillFill, 22) : hover ? Theme.Lighten(pillFill, 12) : pillFill;
+            using (var fb = new SolidBrush(fillColor)) g.FillRectangle(fb, ClientRectangle);
+            if (PillBorder is Color pb)
+                using (var bp = new Pen(hover ? Theme.Lighten(pb, 30) : pb, 1)) g.DrawRectangle(bp, 0, 0, Width - 1, Height - 1);
+            using var boldPill = new Font(Font, FontStyle.Bold);
+            if (Glyph is not null)
+            {
+                using var icon = Theme.IconFont(11f);
+                var fl = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+                var gs = TextRenderer.MeasureText(g, Glyph, icon, Size.Empty, fl);
+                var ts = TextRenderer.MeasureText(g, label, boldPill, Size.Empty, fl);
+                int gp = (int)(8 * s), x0 = (Width - gs.Width - gp - ts.Width) / 2;
+                TextRenderer.DrawText(g, Glyph, icon, new Rectangle(x0, 0, gs.Width, Height), pillText, fillColor, fl);
+                TextRenderer.DrawText(g, label, boldPill, new Rectangle(x0 + gs.Width + gp, 0, ts.Width + 2, Height), pillText, fillColor, fl);
+            }
+            else
+                TextRenderer.DrawText(g, label, boldPill, ClientRectangle, pillText, fillColor,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            return;
+        }
 
         if (Pill)
         {
-            using (var path = Theme.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), 4 * s))
-            using (var brush = new SolidBrush(back))
-                g.FillPath(brush, path);
-            TextRenderer.DrawText(g, Text, Font, ClientRectangle, PillFore ?? (activated ? Color.White : Theme.ForeDim), back,
+            // Link-style text: brand colour, underlined on hover.
+            var link = PillBack ?? (activated ? BorderColor : Theme.ForeDim);
+            using var f = hover ? new Font(Font, Font.Style | FontStyle.Underline) : null;
+            TextRenderer.DrawText(g, label, f ?? Font, ClientRectangle, down ? Theme.ForeMain : link, parentBack,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             return;
         }
 
-        var rect = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
-        using (var path = Theme.RoundRect(rect, 5 * s))
-        using (var brush = new SolidBrush(back))
-            g.FillPath(brush, path);
-
-        if (activated)
+        // Every button is a visible box: a fill and an outline. Selected: tinted with its colour, outlined in it,
+        // label in that colour and bold.
+        Color back = Secondary ? parentBack : Theme.ButtonSecond;
+        if (down) back = Theme.Lighten(Theme.ButtonMain, 12);
+        else if (hover) back = Theme.ButtonMain;
+        // Over the logo watermark the fill lets a little of it through (text stays on a solid-enough base).
+        var seeThrough = Parent?.BackgroundImage is not null && !Secondary;
+        using (var brush = new SolidBrush(seeThrough ? Color.FromArgb(205, back) : back))
+            g.FillRectangle(brush, ClientRectangle);
+        var edge = activated ? BorderColor : hover ? Theme.BorderMain : Theme.BorderSecond;
+        using (var pen = new Pen(edge, activated ? Math.Max(2, (int)Math.Round(2 * s)) : 1))
         {
-            float w = 2 * s;
-            var inner = new RectangleF(w / 2 + 0.5f, w / 2 + 0.5f, Width - w - 1, Height - w - 1);
-            using var path = Theme.RoundRect(inner, 4.5f * s);
-            using var pen = new Pen(BorderColor, w);
-            g.DrawPath(pen, path);
+            pen.Alignment = PenAlignment.Inset;
+            g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
         }
 
+        // Selected (Wyvern Center's way): outlined in its colour, label bold; the fill stays.
         Color fore = Enabled ? ForeColor : Theme.ForeDim;
-        Color glyphFore = Enabled ? GlyphColor ?? fore : Theme.ForeDim;
+        Color glyphFore = !Enabled ? Theme.ForeDim : GlyphColor ?? fore;
+        using var bold = activated ? new Font(Font, FontStyle.Bold) : null;
+        var font = bold ?? Font;
+        int pad = (int)(10 * s);
         bool stacked = Glyph != null && Height > 44 * s;
 
+        if (Hint is not null)
+        {
+            using var small = Theme.UiFont(8.5f);
+            var hintColor = Theme.Blend(Theme.ForeDim, back, 0.8f);
+            var hr = stacked ? new Rectangle(0, (int)(5 * s), Width - (int)(7 * s), (int)(16 * s)) : new Rectangle(0, 0, Width - (int)(8 * s), Height);
+            TextRenderer.DrawText(g, Hint, small, hr, hintColor, back,
+                TextFormatFlags.Right | (stacked ? TextFormatFlags.Top : TextFormatFlags.VerticalCenter) | TextFormatFlags.NoPadding);
+        }
+
+        const TextFormatFlags centre = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
         if (stacked)
         {
-            using var icon = Theme.IconFont(Height > 58 * s ? 14f : 11.5f);
-            var top = new Rectangle(0, (int)(Height * 0.10f), Width, (int)(Height * 0.44f));
-            var bottom = new Rectangle(0, (int)(Height * 0.50f), Width, (int)(Height * 0.40f));
+            using var icon = Theme.IconFont(15f);
+            var top = new Rectangle(0, (int)(Height * 0.12f), Width, (int)(Height * 0.42f));
+            var bottom = new Rectangle((int)(4 * s), (int)(Height * 0.52f), Width - (int)(8 * s), (int)(Height * 0.40f));
             TextRenderer.DrawText(g, Glyph, icon, top, glyphFore, back, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            TextRenderer.DrawText(g, Text, Font, bottom, fore, back, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g, label, font, bottom, fore, back, centre);
         }
         else if (Glyph != null)
         {
             using var icon = Theme.IconFont(11f);
-            var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
+            var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
             var gs = TextRenderer.MeasureText(g, Glyph, icon, Size.Empty, flags);
-            var ts = TextRenderer.MeasureText(g, Text, Font, Size.Empty, flags);
+            var ts = TextRenderer.MeasureText(g, label, font, Size.Empty, flags);
             int gap = (int)(8 * s);
-            int x = (Width - gs.Width - gap - ts.Width) / 2;
+            int x = Math.Max(pad, (Width - gs.Width - gap - ts.Width) / 2);
             TextRenderer.DrawText(g, Glyph, icon, new Rectangle(x, 0, gs.Width, Height), glyphFore, back, flags);
-            TextRenderer.DrawText(g, Text, Font, new Rectangle(x + gs.Width + gap, 0, ts.Width + 2, Height), fore, back, flags);
+            TextRenderer.DrawText(g, label, font, new Rectangle(x + gs.Width + gap, 0, Width - x - gs.Width - gap - pad / 2, Height), fore, back, flags | TextFormatFlags.EndEllipsis);
         }
         else
         {
-            TextRenderer.DrawText(g, Text, Font, ClientRectangle, fore, back,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g, label, font, ClientRectangle, fore, back, centre);
         }
     }
+
+    /// <summary>Label at the left instead of centred (profile tiles).</summary>
+    public bool AlignLeft { get; set; }
 }

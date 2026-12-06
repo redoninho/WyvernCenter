@@ -19,19 +19,23 @@ jobs:
           dotnet-version: 8.0.x
       - name: Test
         run: dotnet test --configuration Release
-      - name: Publish single-file exe
-        run: .\publish.ps1
+      - name: Publish (folder build, plus the single exe for 0.5.x updaters)
+        run: .\publish.ps1 -Legacy
         shell: pwsh
       - name: Zip and checksum
         shell: pwsh
         run: |
           $v = "${{ github.ref_name }}".TrimStart('v')
-          $zip = "dist\WyvernCenter-$v.zip"
-          Compress-Archive -Path dist\WyvernCenter.exe -DestinationPath $zip -CompressionLevel Optimal
-          foreach ($f in @($zip, "dist\WyvernCenter.exe")) {
+          # The folder build: what new installs and 0.6+ updaters use (files at the zip's root, '/' separators).
+          $folderZip = "dist\WyvernCenter-$v-folder.zip"
+          [IO.Compression.ZipFile]::CreateFromDirectory("$PWD\dist\WyvernCenter", "$PWD\$folderZip", [IO.Compression.CompressionLevel]::Optimal, $false)
+          # The old single exe, under the name 0.5.x updaters look for.
+          $legacyZip = "dist\WyvernCenter-$v.zip"
+          Copy-Item dist\legacy\WyvernCenter.exe dist\WyvernCenter.exe
+          Compress-Archive -Path dist\WyvernCenter.exe -DestinationPath $legacyZip -CompressionLevel Optimal
+          foreach ($f in @($folderZip, $legacyZip, "dist\WyvernCenter.exe")) {
             (Get-FileHash $f -Algorithm SHA256).Hash.ToLower() + "  " + (Split-Path $f -Leaf) | Out-File -Encoding ascii "$f.sha256"
           }
-          "ZIP=$zip" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:

@@ -8,12 +8,12 @@ namespace WyvernCenter.Core.Update;
 /// <summary>
 /// Asks GitHub for the latest release and downloads it. Only Wyvern Center's version goes out (in the User-Agent GitHub
 /// requires); nothing about the laptop or the user. A download is used only if the zip and the exe inside it both match the
-/// SHA-256 checksums published with the release, the zip holds nothing but WyvernCenter.exe, the maintainer's signature
-/// covers this tag and this exe (<see cref="UpdateSignature"/>), and the exe carries the release's version.
+/// release's SHA-256 checksum, the maintainer's signature covers this tag and the zip's file list, every file matches that
+/// list (<see cref="AppManifest"/>), and the exe carries the release's version.
 /// </summary>
 public sealed class UpdateDownloader : IDisposable
 {
-    /// <summary>Generous cap on the zip and the exe (the release is ~64 MB, the exe ~150 MB).</summary>
+    /// <summary>Generous cap on the zip and on what it unpacks to (the folder is ~150 MB).</summary>
     public const long MaxBytes = 400L * 1024 * 1024;
     private const int MaxSmallBytes = 1024 * 1024;
 
@@ -40,21 +40,23 @@ public sealed class UpdateDownloader : IDisposable
     }
 
     /// <summary>
-    /// Downloads and checks <paramref name="release"/> into <paramref name="stagingDir"/> (which must be admin-only for the
-    /// elevated app) and returns the path of the verified exe there. Throws on any mismatch.
+    /// Downloads and checks <paramref name="release"/> and unpacks it into a new folder inside <paramref name="stagingDir"/>
+    /// (which must be admin-only for the elevated app); returns that folder. Used only if: the zip matches its published
+    /// checksum; its file list (WyvernCenter.manifest) carries the maintainer's signature for this tag; the zip holds exactly
+    /// the listed files, each matching its listed SHA-256, at safe paths; and the exe carries the release's version.
+    /// Throws on any mismatch and leaves nothing behind.
     /// </summary>
     public async Task<string> DownloadAsync(ReleaseInfo release, string stagingDir, IProgress<int>? progress, CancellationToken ct)
     {
         var zipSha = UpdateRelease.ParseSha256(await SmallTextAsync(Get(release.ZipShaUrl), TimeSpan.FromSeconds(30), ct).ConfigureAwait(false), release.ZipName)
             ?? throw new InvalidDataException("The release's zip checksum file is unreadable.");
-        var exeSha = UpdateRelease.ParseSha256(await SmallTextAsync(Get(release.ExeShaUrl), TimeSpan.FromSeconds(30), ct).ConfigureAwait(false), UpdateRelease.ExeName)
-            ?? throw new InvalidDataException("The release's exe checksum file is unreadable.");
         var signature = await SmallTextAsync(Get(release.SigUrl), TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
 
         Directory.CreateDirectory(stagingDir);
         var zipPath = Path.Combine(stagingDir, release.ZipName);
-        var exePath = Path.Combine(stagingDir, "WyvernCenter.new.exe");
-        foreach (var f in new[] { zipPath, exePath }) if (File.Exists(f)) File.Delete(f);
+        var folder = Path.Combine(stagingDir, UpdateInstaller.FolderName(release.Version));
+        if (File.Exists(zipPath)) File.Delete(zipPath);
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
         try
         {
             string zipHash;
@@ -73,26 +75,52 @@ public sealed class UpdateDownloader : IDisposable
 
             using (var zip = ZipFile.OpenRead(zipPath))
             {
-                if (zip.Entries.Count != 1 || zip.Entries[0].FullName != UpdateRelease.ExeName)
-                    throw new InvalidDataException("The zip should hold only WyvernCenter.exe.");
-                var entry = zip.Entries[0];
-                if (entry.Length > MaxBytes) throw new InvalidDataException("The exe in the zip is far bigger than expected.");
-                await using var source = entry.Open();
-                await using var target = new FileStream(exePath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                var exeHash = await CopyHashedAsync(source, target, null, null, ct).ConfigureAwait(false);
-                if (exeHash != exeSha) throw new InvalidDataException("The exe doesn't match the release's checksum.");
-                if (!UpdateSignature.Verify(release.Tag, exeHash, signature, keys))
+                // The file list first: it must be signed for this tag before anything else in the zip is looked at.
+                var manifestEntry = zip.GetEntry(AppManifest.FileName) ?? throw new InvalidDataException("The zip has no file list.");
+                if (manifestEntry.Length > MaxSmallBytes) throw new InvalidDataException("The file list is unexpectedly large.");
+                byte[] manifestBytes;
+                await using (var ms = manifestEntry.Open())
+                {
+                    var buffer = new MemoryStream();
+                    await ms.CopyToAsync(buffer, ct).ConfigureAwait(false);
+                    manifestBytes = buffer.ToArray();
+                }
+                if (!UpdateSignature.VerifyFolder(release.Tag, AppManifest.TextSha(manifestBytes), signature, keys))
                     throw new InvalidDataException("The release isn't signed by Wyvern Center's maintainer; not installing it.");
+                var entries = AppManifest.Parse(System.Text.Encoding.UTF8.GetString(manifestBytes));
+                var listed = entries.ToDictionary(e => e.Path, StringComparer.Ordinal);
+
+                // Exactly the listed files: nothing extra, nothing missing, no folders-as-files, no odd names.
+                var files = zip.Entries.Where(e => !(e.FullName.EndsWith('/') && e.Length == 0)).ToList();
+                if (files.Count != entries.Count + 1) throw new InvalidDataException("The zip doesn't hold exactly the files its list names.");
+                long total = 0;
+                Directory.CreateDirectory(folder);
+                foreach (var entry in files)
+                {
+                    if (entry.FullName == AppManifest.FileName) continue;
+                    if (!listed.TryGetValue(entry.FullName, out var expected))
+                        throw new InvalidDataException($"The zip holds a file its list doesn't name: {entry.FullName}");
+                    total += entry.Length;
+                    if (entry.Length > MaxBytes || total > MaxBytes) throw new InvalidDataException("The release unpacks far bigger than expected.");
+                    var dest = AppManifest.Under(folder, entry.FullName);
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                    await using var source = entry.Open();
+                    await using var target = new FileStream(dest, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    if (await CopyHashedAsync(source, target, null, null, ct).ConfigureAwait(false) != expected.Sha256)
+                        throw new InvalidDataException($"{entry.FullName} doesn't match the release's file list.");
+                }
+                File.WriteAllBytes(Path.Combine(folder, AppManifest.FileName), manifestBytes);
             }
 
+            var exePath = Path.Combine(folder, AppManifest.ExeName);
             var info = FileVersionInfo.GetVersionInfo(exePath);
             if (info.FileMajorPart != release.Version.Major || info.FileMinorPart != release.Version.Minor || info.FileBuildPart != release.Version.Build)
                 throw new InvalidDataException($"The downloaded exe is version {info.FileVersion}, not {release.Version}.");
-            return exePath;
+            return folder;
         }
         catch
         {
-            try { if (File.Exists(exePath)) File.Delete(exePath); } catch { }
+            try { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); } catch { }
             throw;
         }
         finally
@@ -150,50 +178,73 @@ public sealed class UpdateDownloader : IDisposable
     public void Dispose() => http.Dispose();
 }
 
-/// <summary>Swaps a verified exe in for the installed one.</summary>
-public static class UpdateInstaller
+/// <summary>
+/// Puts verified versions in place. Each version gets its own folder, %ProgramFiles%\Wyvern Center\app-x.y.z: Windows
+/// won't let a running app's DLLs be replaced, so a new version goes next to the running one, and the older folders
+/// (and the pre-0.6 single exe) are removed by the next start.
+/// </summary>
+public static partial class UpdateInstaller
 {
-    public const string OldName = "WyvernCenter.old.exe";
+    [System.Text.RegularExpressions.GeneratedRegex(@"^app-\d{1,4}\.\d{1,4}\.\d{1,4}$")]
+    private static partial System.Text.RegularExpressions.Regex FolderPattern();
+
+    public static string FolderName(Version v) => $"app-{v.Major}.{v.Minor}.{v.Build}";
+
+    public static bool IsVersionFolder(string name) => FolderPattern().IsMatch(name);
+
+    /// <summary>What the single-exe versions (before 0.6) put in the install folder.</summary>
+    public static readonly string[] LegacyFiles =
+    {
+        "WyvernCenter.exe", "WyvernCenter.old.exe",
+        "D3DCompiler_47_cor3.dll", "PenImc_cor3.dll", "PresentationNative_cor3.dll", "vcruntime140_cor3.dll", "wpfgfx_cor3.dll",
+    };
 
     /// <summary>
-    /// Moves <paramref name="stagedExe"/> to <paramref name="installDir"/>\<paramref name="exeName"/>. The installed exe may
-    /// be the one running: Windows lets a running exe be renamed (not overwritten), so it becomes WyvernCenter.old.exe and
-    /// is deleted on the next start. On failure the old exe is put back.
+    /// Moves the verified folder <paramref name="staged"/> to <paramref name="installDir"/>\app-x.y.z and returns the exe
+    /// there. A leftover folder of that version from a failed attempt is replaced, unless it's the one running.
     /// </summary>
-    public static string Swap(string stagedExe, string installDir, string exeName = UpdateRelease.ExeName)
+    public static string Place(string staged, string installDir, Version version, string? runningDir)
     {
-        var target = Path.Combine(installDir, exeName);
-        var old = Path.Combine(installDir, OldName);
-        Directory.CreateDirectory(installDir);
-        if (File.Exists(old)) File.Delete(old);
-        var hadTarget = File.Exists(target);
-        if (hadTarget) File.Move(target, old);
+        var target = Path.Combine(installDir, FolderName(version));
+        if (Directory.Exists(target))
+        {
+            if (runningDir is not null && SameDir(target, runningDir)) throw new IOException("That version is the one running.");
+            Directory.Delete(target, recursive: true);
+        }
+        Directory.Move(staged, target);
+        return Path.Combine(target, AppManifest.ExeName);
+    }
+
+    /// <summary>Removes a placed version again (its new exe couldn't be started).</summary>
+    public static void Remove(string exePath)
+    {
+        var dir = Path.GetDirectoryName(exePath)!;
+        if (IsVersionFolder(Path.GetFileName(dir)) && Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+    }
+
+    /// <summary>
+    /// Removes what earlier versions and updates left behind: the download folder and, when this copy runs from a
+    /// version folder, the other version folders and the old single exe with its DLLs. Never touches anything else (the
+    /// data folder stays). Never throws.
+    /// </summary>
+    public static void CleanUp(string installDir, string stagingDir, string? runningDir)
+    {
+        try { if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, recursive: true); } catch { }
+        if (runningDir is null || !IsVersionFolder(Path.GetFileName(runningDir.TrimEnd(Path.DirectorySeparatorChar)))) return;
         try
         {
-            File.Move(stagedExe, target);
+            foreach (var dir in Directory.EnumerateDirectories(installDir))
+            {
+                var info = new DirectoryInfo(dir);
+                if (!IsVersionFolder(info.Name) || SameDir(dir, runningDir) || info.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                try { info.Delete(recursive: true); } catch { }
+            }
         }
-        catch
-        {
-            if (hadTarget) File.Move(old, target);
-            throw;
-        }
-        return target;
+        catch { }
+        foreach (var name in LegacyFiles)
+            try { var f = Path.Combine(installDir, name); if (File.Exists(f)) File.Delete(f); } catch { }
     }
 
-    /// <summary>Puts the previous exe back after a swap whose new exe couldn't be started.</summary>
-    public static void RollBack(string installDir, string exeName = UpdateRelease.ExeName)
-    {
-        var target = Path.Combine(installDir, exeName);
-        var old = Path.Combine(installDir, OldName);
-        if (!File.Exists(old)) return;
-        if (File.Exists(target)) File.Delete(target);
-        File.Move(old, target);
-    }
-
-    /// <summary>Removes what an earlier update left behind (the previous exe and the download folder). Never throws.</summary>
-    public static void CleanUp(string installDir, string stagingDir)
-    {
-        try { var old = Path.Combine(installDir, OldName); if (File.Exists(old)) File.Delete(old); } catch { }
-        try { if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, recursive: true); } catch { }
-    }
+    private static bool SameDir(string a, string b) =>
+        string.Equals(Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar), Path.GetFullPath(b).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase);
 }

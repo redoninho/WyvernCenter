@@ -104,22 +104,29 @@ Non-MSI laptops aren't supported.
 
 ## Install
 
-1. Download `WyvernCenter-<version>.zip` from [noptic.net/software](https://noptic.net/software) or the
+1. Download `WyvernCenter-<version>-folder.zip` from [noptic.net/software](https://noptic.net/software) or the
    [Releases page](../../releases) and unzip it. Every release is built from this repository by GitHub Actions, with a
-   SHA-256 checksum and a build attestation (`gh attestation verify WyvernCenter-<version>.zip -R redoninho/WyvernCenter`).
+   SHA-256 checksum and a build attestation (`gh attestation verify WyvernCenter-<version>-folder.zip -R redoninho/WyvernCenter`).
    The exe isn't code-signed yet, so SmartScreen asks first: **More info → Run anyway**.
-2. Run it and accept the administrator prompt; firmware access needs admin rights.
-3. Optional: **Settings → Startup**. This copies Wyvern Center to `C:\Program Files\Wyvern Center` and starts it at logon,
-   without a UAC prompt.
+   (`WyvernCenter-<version>.zip`, the single exe, is only there so copies older than 0.6 can update.)
+2. Run `WyvernCenter.exe` from the unzipped folder and accept the administrator prompt; firmware access needs admin rights.
+3. Optional: **Settings → Startup**. This copies Wyvern Center to `C:\Program Files\Wyvern Centerpp-<version>` and starts
+   it at logon, without a UAC prompt.
+
+Why a folder, not one exe (from 0.6): the .NET runtime files keep Microsoft's own signatures, which Microsoft Defender
+trusts. Packed into a single exe they lost them, so Defender scanned all ~147 MB at every start and Wyvern was slow to
+open. Only Wyvern's own few files (under 1 MB) are unknown to Defender now.
 
 **Updates** (from 0.5.4): Wyvern Center asks GitHub for the latest release at start-up and once a day (only its version
 number is sent; switch it off in **Settings → Updates**). When a newer one is out, the tray says so and **Update** downloads
-it from this repository's Releases, checks the zip and the exe against the release's SHA-256 checksums and (from 0.5.5)
-the maintainer's release signature, puts it in `C:\Program Files\Wyvern Center` and restarts. Nothing installs without
+it from this repository's Releases, checks the zip against the release's SHA-256 checksum and every file in it against the
+file list the maintainer signed (from 0.6; before, the single exe was signed from 0.5.5), puts it in its own folder in
+`C:\Program Files\Wyvern Center` next to the running copy, moves the startup task to it and restarts; the older folder is
+removed at the next start. Nothing installs without
 that click. The signature is made offline with a key that never goes to GitHub (`tools/sign-release.ps1`, public key in
 `UpdateSignature.cs`), so a release someone else managed to publish here would not be installed.
 
-Requirements: Windows 10 or 11 (64-bit). The .NET runtime is included in the exe.
+Requirements: Windows 10 or 11 (64-bit). The .NET runtime is included in the folder.
 
 Dragon Center and MSI Center can override fan and performance settings. The footer shows whether their services are
 active; hover it to see which ones to set to Disabled. Wyvern Center never changes services itself.
@@ -152,7 +159,7 @@ Needs the .NET 8 SDK on Windows.
 
 ```powershell
 dotnet test                 # unit tests (no hardware needed)
-.\publish.ps1               # self-contained single-file build -> dist\WyvernCenter.exe
+.\publish.ps1               # self-contained folder build + signed-off file list -> dist\WyvernCenter.\publish.ps1 -Legacy       # also the old single-file exe -> dist\legacy\ (releases ship it for 0.5.x updaters)
 ```
 
 A development build (`dotnet run --project src/WyvernCenter`) works, but it can't be installed for startup: an elevated logon

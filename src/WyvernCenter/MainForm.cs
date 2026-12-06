@@ -23,7 +23,8 @@ public sealed class MainForm : Form
     private bool viewing;
     private readonly List<RButton> chargeButtons, backlightButtons, refreshButtons;
     private readonly RSlider sliderCharge;
-    private readonly Label lblHotkeyHint;
+    private readonly Label lblHotkeyHint, lblAuto;
+    private readonly RButton btnAuto, btnAutoChoices;
     private readonly Label lblMsiApps;
     private readonly Label lblVersion;
     private readonly ToolTip tips = new() { InitialDelay = 300 };
@@ -57,7 +58,8 @@ public sealed class MainForm : Form
         Text = "Wyvern Center — " + app.ModelName;
         Icon = app.AppIcon;
 
-        var L = new UiLayout(this, 520);
+        var L = new UiLayout(this, 560);
+        KeyPreview = true;
         L.Space(12);
         if (app.NeedsSetUp)
         {
@@ -84,19 +86,19 @@ public sealed class MainForm : Form
         for (var start = 0; start < tiles; start += 4)
         {
             var first = start;
-            L.Row(4, 64, i =>
+            L.Row(4, 60, i =>
             {
                 var index = first + i;
                 if (canAdd && index == profiles.Count)
                 {
-                    add = new RButton { Text = "New profile", Glyph = Glyphs.Add, BorderColor = Theme.Accent };
+                    add = new RButton { Text = "new profile", Glyph = Glyphs.Add, Hint = "n", Secondary = true, Font = Theme.UiFont(9.25f), BorderColor = Theme.Accent };
                     add.Click += (_, _) => app.AddProfileFromMain();
                     tips.SetToolTip(add, TextWrap.Lines($"Make a profile of your own (a copy of the one in use), up to {Presets.MaxOwnProfiles}"));
                     return add;
                 }
                 if (index == profiles.Count + (canAdd ? 1 : 0))
                 {
-                    edit = new RButton { Text = "Edit profiles", Glyph = Glyphs.Gear, BorderColor = Theme.Accent };
+                    edit = new RButton { Text = "edit profiles", Glyph = Glyphs.Gear, Hint = "e", Secondary = true, Font = Theme.UiFont(9.25f), BorderColor = Theme.Accent };
                     edit.Click += (_, _) => app.ShowProfiles();
                     tips.SetToolTip(edit, TextWrap.Lines("Change what each profile does: CPU, GPU and fan curves"));
                     return edit;
@@ -104,7 +106,7 @@ public sealed class MainForm : Form
                 if (index >= tiles) return new RButton { Visible = false };
                 var p = profiles[index];
                 var id = p.Id;
-                var b = new RButton { Text = p.Name, Glyph = GlyphFor(p), BorderColor = AppController.ProfileColor(p), GlyphColor = AppController.ProfileColor(p) };
+                var b = new RButton { Text = p.Name, Glyph = GlyphFor(p), Hint = index < 9 ? (index + 1).ToString() : null, Font = Theme.UiFont(9.25f), BorderColor = AppController.ProfileColor(p), GlyphColor = AppController.ProfileColor(p) };
                 b.Click += (_, _) => app.UseProfile(id);
                 profileButtons[id] = b;
                 return b;
@@ -114,7 +116,7 @@ public sealed class MainForm : Form
         btnNew = add;
 
         // What the profile in use does (CPU and GPU caps). Live CPU readings are in the Monitor window.
-        lblCardCpu = L.Text("", Theme.ForeMain, 9f, 19);
+        lblCardCpu = L.Text("", Theme.ForeDim, 9.5f, 22);
         lblCardCpu.UseMnemonic = false;
         lblCardCpu.AutoEllipsis = true;
         // On a laptop without a profile this line is the way in to setting it up.
@@ -122,20 +124,25 @@ public sealed class MainForm : Form
         L.Space(4);
 
         // ---- Cooling ---------------------------------------------------------------------------------
-        (lblCooling, lblCoolingRight) = L.Header(Glyphs.Thermometer, "Cooling");
+        (lblCooling, lblCoolingRight) = L.Header(Glyphs.Thermometer, "Monitor");
         lblCoolingRight.ForeColor = Theme.ForeDim;
-        var coolRow = L.Row(3, 34, i => new RButton { BorderColor = Theme.Accent });
-        btnCoolerBoost = coolRow[0];
+        var coolRow = L.Row(2, 36, i => new RButton { BorderColor = Theme.Accent });
+        // Max Cooling is not on the main window any more (Edit profiles → Max fans still has it); the button object
+        // stays so the rest of the window's code is unchanged, but it's never shown.
+        btnCoolerBoost = new RButton();
         btnCoolerBoost.Text = "Max Cooling";
-        btnCoolerBoost.Glyph = Glyphs.Bolt;
         btnCoolerBoost.Click += (_, _) => app.SetMaxCooling(!app.MaxCoolingOn);
-        var btnMonitor = coolRow[1];
-        btnMonitor.Text = "Monitor";
+        var btnMonitor = coolRow[0];
+        btnMonitor.Text = "Live graphs";
+        btnMonitor.Hint = "m";
+        btnMonitor.Glyph = Glyphs.Screen;
         btnMonitor.Glyph = Glyphs.Screen;
         btnMonitor.Click += (_, _) => app.ShowMonitor();
         tips.SetToolTip(btnMonitor, TextWrap.Lines("Live graphs: temperatures, fans, power, clocks"));
-        btnOverlay = coolRow[2];
+        btnOverlay = coolRow[1];
         btnOverlay.Text = "Overlay";
+        btnOverlay.Hint = "o";
+        btnOverlay.Glyph = Glyphs.Layers;
         btnOverlay.Glyph = Glyphs.Layers;
         btnOverlay.Click += (_, _) => app.ToggleOverlay();
         L.Space(4);
@@ -161,7 +168,7 @@ public sealed class MainForm : Form
 
         // ---- Keyboard ------------------------------------------------------------------------
         (lblKeyboard, _) = L.Header(Glyphs.Keyboard, "Keyboard");
-        backlightButtons = L.Row(4, 30, i =>
+        backlightButtons = L.Row(4, 34, i =>
         {
             var b = new RButton { Text = BacklightNames[i], BorderColor = Theme.Accent };
             b.Click += (_, _) => app.SetSetting("kbdBacklight", i, "Backlight");
@@ -182,90 +189,111 @@ public sealed class MainForm : Form
             if (!syncing) { chargeDebounce.Stop(); chargeDebounce.Start(); }
         };
         chargeDebounce.Tick += (_, _) => { chargeDebounce.Stop(); app.SetSetting("chargeLimit", sliderCharge.Value, "Charge limit"); };
-        chargeButtons = L.Row(ChargePresets.Length, 30, i =>
-        {
-            var b = new RButton { Text = $"{ChargePresets[i]}%", BorderColor = Theme.Accent };
-            b.Click += (_, _) => app.SetSetting("chargeLimit", ChargePresets[i], "Charge limit");
-            return b;
-        });
-        tips.SetToolTip(chargeButtons[1], TextWrap.Lines("80% keeps the battery healthiest if you're mostly plugged in"));
+        chargeButtons = new List<RButton>(); // slider only (no preset buttons)
         L.Space(4);
 
-        // ---- Switching profiles: the hotkey (works from any app) -------------------------------------------------
+        // ---- Switching profiles: Auto mode, and the hotkey (works from any app) -----------------------------------
         L.Header(Glyphs.Keyboard, "Switch profiles");
-        lblHotkeyHint = L.Text("", Theme.ForeMain, 9f, 40);
+        var autoRow = L.Row(2, 36, i => new RButton { BorderColor = Theme.Accent, Secondary = i == 1 });
+        (btnAuto, btnAutoChoices) = (autoRow[0], autoRow[1]);
+        btnAuto.Hint = "a";
+        btnAuto.Glyph = Glyphs.Refresh;
+        btnAuto.Click += (_, _) => app.SetAuto(!app.AutoOn);
+        tips.SetToolTip(btnAuto, TextWrap.Lines("Auto mode picks the profile from what you're doing: away (no input for 5 minutes), " +
+            "light use, sustained work, or a full-screen game. It switches up within seconds and back down only after a minute of calm. " +
+            "Picking a profile yourself turns it off."));
+        btnAutoChoices.Text = "auto profiles…";
+        btnAutoChoices.Click += (_, _) => app.ShowAutoProfiles();
+        tips.SetToolTip(btnAutoChoices, TextWrap.Lines("Which profile Auto mode uses for each activity, on the charger and on battery"));
+        lblAuto = L.Text("", Theme.ForeDim, 9.5f, 22);
+        lblAuto.UseMnemonic = false;
+        lblAuto.AutoEllipsis = true;
+        lblHotkeyHint = L.Text("", Theme.ForeDim, 9.5f, 22);
+        lblHotkeyHint.AutoEllipsis = true;
         lblHotkeyHint.UseMnemonic = false;
         tips.SetToolTip(lblHotkeyHint, TextWrap.Lines("Works anywhere, even while another app or a game is in front. " +
             "Pick which profiles are in the cycle in Profiles (\"In hotkey cycle\"); change the shortcut in Settings."));
         L.Space(6);
 
-        // ---- Footer: buttons, then one status line with the version at its right ------------------------
-        int fh = L.S(82);
-        var footer = new Panel { BackColor = Theme.ButtonSecond, Bounds = new Rectangle(0, L.Y, L.Width, fh) };
-        int pad = L.Pad, bh = L.S(30), gap = L.Gap, top = L.S(9);
-        var btnSettings = new RButton { Text = "Settings", Glyph = Glyphs.Gear, BorderColor = Theme.Accent, Bounds = new Rectangle(pad, top, L.S(112), bh) };
+        L.Space(4);
+        int pad = L.Pad, bh = L.S(34), gap = L.Gap;
+
+        // ---- Commands ------------------------------------------------------------------------------------------
+        var cmdTop = L.Y;
+        var btnSettings = new RButton { Text = "settings", Glyph = Glyphs.Gear, Hint = "s", Bounds = new Rectangle(pad, cmdTop, L.S(140), bh) };
         btnSettings.Click += (_, _) => app.ShowSettings();
         tips.SetToolTip(btnSettings, TextWrap.Lines("UI scale, profile hotkey, start with Windows"));
-
-        int bw = L.S(100);
-        var btnQuit = new RButton { Text = "Quit", Bounds = new Rectangle(L.Width - pad - L.S(70), top, L.S(70), bh) };
-        btnQuit.Click += (_, _) => app.Quit();
-        btnRestore = new RButton { Text = "Restore", Glyph = Glyphs.Refresh, Bounds = new Rectangle(btnQuit.Left - gap - bw, top, bw, bh) };
+        btnRestore = new RButton { Text = "restore", Glyph = Glyphs.Refresh, Bounds = new Rectangle(btnSettings.Right + gap, cmdTop, L.S(118), bh) };
         tips.SetToolTip(btnRestore, TextWrap.Lines("Put every setting Wyvern Center changed back to how it was before Wyvern Center"));
         btnRestore.Click += (_, _) => app.RestoreOriginals();
+        var btnQuit = new RButton { Text = "quit", Hint = "q", Bounds = new Rectangle(btnRestore.Right + gap, cmdTop, L.S(84), bh) };
+        btnQuit.Click += (_, _) => app.Quit();
         // Whether Dragon Center / MSI Center could override Wyvern Center: hover for what to disable.
         lblMsiApps = new Label
         {
-            Bounds = new Rectangle(btnSettings.Right + gap, top, btnRestore.Left - gap - btnSettings.Right - gap, bh),
-            Font = Theme.UiFont(8.75f),
+            Bounds = new Rectangle(btnQuit.Right + gap, cmdTop, L.Width - pad - btnQuit.Right - gap, bh),
+            Font = Theme.UiFont(9f),
             TextAlign = ContentAlignment.MiddleRight,
             AutoEllipsis = true,
             UseMnemonic = false,
         };
+        Controls.AddRange(new Control[] { btnSettings, btnRestore, btnQuit, lblMsiApps });
+        L.Y += bh + L.S(12);
 
-        var rowTop = top + bh + L.S(5);
+        // ---- Status bar (OpenCode's footer): status at the left; support chips and the version at the right ----------
+        int fh = L.S(40);
+        var footer = new Panel { BackColor = Theme.Panel, Bounds = new Rectangle(0, L.Y, L.Width, fh) };
         var version = lblVersion = new Label
         {
             Text = "v" + AppController.Version,
             ForeColor = Theme.ForeDim,
-            Font = Theme.UiFont(8.5f),
-            Bounds = new Rectangle(L.Width - pad - L.S(50), rowTop + L.S(4), L.S(50), L.S(20)),
+            Font = Theme.UiFont(9.25f),
+            Bounds = new Rectangle(L.Width - pad - L.S(70), 0, L.S(70), fh),
             TextAlign = ContentAlignment.MiddleRight,
+            BackColor = Theme.Panel,
         };
         // Turns into an "Update" link when a newer release is out (Settings → Updates installs it).
         version.Click += (_, _) => { if (app.UpdateAvailable is not null) app.ShowSettings(); };
-        // Support links in their brand colours (Buy Me a Coffee, Patreon) between the status line and the version.
-        RButton SupportPill(string text, int width, int right, Color back, Color fore, string url, string tip)
+        // Support buttons: brand-coloured chips at the right of the status bar (Ctrl+P still opens the command palette).
+        // Soft brand tints (not the loud solid brand colours): a dark wash of the colour, a matching outline, light text.
+        RButton Chip(string text, string? glyph, Color brand, Color fore, string url, string tip, int width, int right)
         {
             var b = new RButton
             {
-                Pill = true, Text = text, PillBack = back, PillFore = fore, Font = Theme.UiFont(9.5f, FontStyle.Bold),
-                Bounds = new Rectangle(right - width, rowTop, width, L.S(28)),
+                Pill = true, Text = text, Glyph = glyph, PillBack = Theme.Blend(brand, Theme.Panel, 0.16f),
+                PillBorder = Theme.Blend(brand, Theme.Panel, 0.45f), PillFore = fore, Font = Theme.UiFont(9.5f),
+                Bounds = new Rectangle(right - width, L.S(5), width, fh - L.S(10)),
             };
             b.Click += (_, _) => SupportLinks.Open(url);
             tips.SetToolTip(b, TextWrap.Lines(tip));
             return b;
         }
-        var btnPatreon = SupportPill("Patreon", L.S(84), version.Left - L.S(6),
-            Color.FromArgb(255, 66, 77), Color.White, SupportLinks.Patreon,
-            "Support Wyvern Center monthly on Patreon (opens your browser)");
-        var btnCoffee = SupportPill("☕ Buy me a coffee", L.S(152), btnPatreon.Left - L.S(6),
-            Color.FromArgb(255, 221, 0), Color.Black, SupportLinks.BuyMeACoffee,
-            "Wyvern Center is free and stays free. If it helped, a coffee keeps it going (opens your browser)");
+        var btnPatreon = Chip("patreon", "", Color.FromArgb(255, 66, 77), Color.FromArgb(255, 150, 155), SupportLinks.Patreon,
+            "Support Wyvern Center monthly on Patreon (opens your browser)", L.S(104), version.Left - L.S(10));
+        var btnCoffee = Chip("buy me a coffee", null, Color.FromArgb(255, 205, 60), Color.FromArgb(240, 210, 120), SupportLinks.BuyMeACoffee,
+            "Wyvern Center is free and stays free. If it helped, a coffee keeps it going (opens your browser)", L.S(150), btnPatreon.Left - L.S(8));
         lblStatus = new Label
         {
             ForeColor = Theme.ForeDim,
-            Font = Theme.UiFont(8.5f),
-            Bounds = new Rectangle(pad, rowTop + L.S(4), btnCoffee.Left - pad - L.S(6), L.S(20)),
+            Font = Theme.UiFont(9.25f),
+            Bounds = new Rectangle(pad, (fh - L.S(18)) / 2, btnCoffee.Left - pad - L.S(10), L.S(18)), // one line, ellipsis
             TextAlign = ContentAlignment.MiddleLeft,
             AutoEllipsis = true, // the whole text is in its tooltip
             UseMnemonic = false,
         };
-        footer.Controls.AddRange(new Control[] { btnSettings, lblMsiApps, btnRestore, btnQuit, lblStatus, btnCoffee, btnPatreon, version });
+        footer.Controls.AddRange(new Control[] { lblStatus, btnCoffee, btnPatreon, version });
         Controls.Add(footer);
         L.Y += fh;
 
         ClientSize = new Size(L.Width, L.Y);
+
+        // The wyvern, dithered and faint, behind the profiles-to-battery part of the window.
+        int logo = L.Width - L.S(60);
+        BackgroundImage = LogoBackdrop.Make(ClientSize, BackColor,
+            new Rectangle((L.Width - logo) / 2, Math.Max(0, (L.Y - L.S(90) - logo) / 2), logo, logo), 0.16f);
+        BackgroundImageLayout = ImageLayout.None;
+        DoubleBuffered = true;
+        LogoBackdrop.SeeThroughLabels(this);
         ResumeLayout(false);
 
         VisibleChanged += (_, _) =>
@@ -280,6 +308,79 @@ public sealed class MainForm : Form
     }
 
 
+
+    /// <summary>Keyboard first, like the terminal UI: number keys pick profiles, letters open things, Esc closes.</summary>
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Control && !e.Alt && e.KeyCode == Keys.P) { ShowPalette(); e.Handled = e.SuppressKeyPress = true; return; }
+        if (e.Control || e.Alt) return;
+        var key = e.KeyCode;
+        int n = key is >= Keys.D1 and <= Keys.D9 ? key - Keys.D1 : key is >= Keys.NumPad1 and <= Keys.NumPad9 ? key - Keys.NumPad1 : -1;
+        bool locked = app.Ec.ReadOnlyMode;
+        if (n >= 0 && n < profileIds.Length) { if (!locked) app.UseProfile(profileIds[n]); }
+        else if (key == Keys.E) app.ShowProfiles();
+        else if (key == Keys.N && btnNew is { Enabled: true }) app.AddProfileFromMain();
+        else if (key == Keys.M) app.ShowMonitor();
+        else if (key == Keys.O) app.ToggleOverlay();
+        else if (key == Keys.A && !locked) app.SetAuto(!app.AutoOn);
+        else if (key == Keys.S) app.ShowSettings();
+        else if (key == Keys.Q) app.Quit();
+        else if (key == Keys.Escape) Close();
+        else return;
+        e.Handled = e.SuppressKeyPress = true;
+    }
+
+    /// <summary>Every command of this window, grouped, for the ctrl+p palette.</summary>
+    private IEnumerable<PaletteCommand> PaletteCommands()
+    {
+        bool locked = app.Ec.ReadOnlyMode;
+        if (app.NeedsSetUp) yield return new("set-up", "set up this laptop", null, app.ShowVerify);
+        var profiles = app.Store.Profiles;
+        for (var i = 0; i < profiles.Count; i++)
+        {
+            var id = profiles[i].Id;
+            var inUse = app.Store.ActiveId == id ? "  (in use)" : "";
+            yield return new("profiles", $"use {profiles[i].Name.ToLowerInvariant()}{inUse}", i < 9 ? (i + 1).ToString() : null, () => app.UseProfile(id), !locked);
+        }
+        yield return new("profiles", "edit profiles", "e", () => app.ShowProfiles());
+        if (btnNew is not null) yield return new("profiles", "new profile", "n", app.AddProfileFromMain, !locked);
+        yield return new("profiles", app.AutoOn ? "turn auto mode off" : "turn auto mode on", "a", () => app.SetAuto(!app.AutoOn), !locked);
+        yield return new("profiles", "auto mode profiles…", null, app.ShowAutoProfiles);
+        yield return new("monitor", "live graphs", "m", app.ShowMonitor);
+        yield return new("monitor", app.OverlayShown ? "hide in-game overlay" : "show in-game overlay", "o", app.ToggleOverlay);
+        yield return new("monitor", app.MaxCoolingOn ? "max cooling off" : "max cooling on (all fans full)", null,
+            () => app.SetMaxCooling(!app.MaxCoolingOn), app.MaxCoolingAvailable);
+        yield return new("screen", "refresh rate: auto", null, app.SetRefreshAuto, !locked);
+        foreach (var hz in app.RefreshRates)
+            yield return new("screen", $"refresh rate: {hz} hz", null, () => app.SetRefresh(hz), !locked);
+        for (var i = 0; i < BacklightNames.Length; i++)
+        {
+            var level = i;
+            yield return new("keyboard", $"backlight: {BacklightNames[i].ToLowerInvariant()}", null,
+                () => app.SetSetting("kbdBacklight", level, "Backlight"), app.Ec.IsAvailable("kbdBacklight"));
+        }
+        foreach (var pct in ChargePresets)
+            yield return new("battery", $"charge limit: {pct}%", null, () => app.SetSetting("chargeLimit", pct, "Charge limit"), app.Ec.IsAvailable("chargeLimit"));
+        yield return new("app", "settings", "s", app.ShowSettings);
+        yield return new("app", "restore original settings", null, app.RestoreOriginals, app.CanRestore && !locked);
+        yield return new("app", "buy me a coffee", null, () => SupportLinks.Open(SupportLinks.BuyMeACoffee));
+        yield return new("app", "support on patreon", null, () => SupportLinks.Open(SupportLinks.Patreon));
+        yield return new("app", "quit wyvern center", "q", app.Quit);
+    }
+
+    internal CommandPalette ShowPalette(bool unseen = false)
+    {
+        var palette = new CommandPalette(PaletteCommands());
+        var origin = PointToScreen(Point.Empty);
+        palette.Location = new Point(origin.X + (ClientSize.Width - palette.Width) / 2, origin.Y + Theme.S(60));
+        palette.Owner = this;
+#if DEBUG
+        if (unseen) { Demo.ShowUnseen(palette); return palette; }
+#endif
+        palette.Show(this);
+        return palette;
+    }
 
     private void OnSample()
     {
@@ -296,7 +397,8 @@ public sealed class MainForm : Form
     private void ShowSensors(Sensors s)
     {
         if (IsDisposed) return;
-        lblProfileRight.Text = s.CpuTemp is int t and > 0 ? $"CPU {t}°C  {Fan(s.CpuFan)}" : "";
+        lblProfileRight.Text = (s.CpuTemp is int t and > 0 ? $"CPU {t}°C  {Fan(s.CpuFan)}" : "")
+            + (app.TempCapMhz is int cap ? $"  · held at {cap / 1000.0:F1} GHz" : "");
         lblProfileRight.ForeColor = s.CpuTemp >= 90 ? Theme.Warn : Theme.ForeDim;
         lblCoolingRight.Text = s.GpuTemp is int g and > 0 ? $"GPU {g}°C  {Fan(s.GpuFan)}" : $"GPU asleep  {Fan(s.GpuFan)}";
         lblCoolingRight.ForeColor = s.GpuTemp >= 90 ? Theme.Warn : Theme.ForeDim;
@@ -312,8 +414,8 @@ public sealed class MainForm : Form
         chargeNoticeShown = show;
         lblChargeOffIcon.Visible = lblChargeOff.Visible = show;
         int dy = show ? chargeNoticeHeight : -chargeNoticeHeight;
-        int below = sliderCharge.Top;
         SuspendLayout();
+        int below = sliderCharge.Top;
         foreach (Control c in Controls)
             if (c != lblChargeOff && c != lblChargeOffIcon && c.Top >= below) c.Top += dy;
         var bottom = Bottom;
@@ -330,7 +432,7 @@ public sealed class MainForm : Form
         Icon = app.AppIcon;
         ShowSensors(app.LastSensors);
         var update = app.UpdateAvailable;
-        lblVersion.Text = update is null ? "v" + AppController.Version : "Update";
+        lblVersion.Text = update is null ? "v" + AppController.Version : "update available";
         lblVersion.ForeColor = update is null ? Theme.ForeDim : Theme.InUse;
         lblVersion.Cursor = update is null ? Cursors.Default : Cursors.Hand;
         tips.SetToolTip(lblVersion, update is null ? null : $"Version {update.Version.ToString(3)} is out (you have {AppController.Version}). Click to install it from Settings → Updates.");
@@ -378,12 +480,12 @@ public sealed class MainForm : Form
         tips.SetToolTip(btnOverlay, TextWrap.Lines($"In-game overlay: FPS, clocks, watts, temps, fan RPM ({app.OverlayHotkeyText})"));
         var boostOn = app.MaxCoolingOn;
         btnCoolerBoost.Activated = boostOn;
-        btnCoolerBoost.Text = boostOn ? "Max Cooling ON" : "Max Cooling";
+        btnCoolerBoost.Text = boostOn ? "max cooling on" : "max cooling";
         btnCoolerBoost.Enabled = app.MaxCoolingAvailable;
         tips.SetToolTip(btnCoolerBoost, TextWrap.Lines(app.MaxCoolingAvailable
             ? "All fans to full speed (loud), like MSI's Cooler Boost. Click again to put your fans back."
             : "Needs a laptop whose Cooler Boost or fan curves Wyvern Center can set."));
-        lblCooling.Text = app.FailsafeEngaged ? "Cooling: thermal failsafe (max fans)" : boostOn ? "Cooling: Cooler Boost" : "Cooling";
+        lblCooling.Text = app.FailsafeEngaged ? "Monitor: thermal failsafe (max fans)" : boostOn ? "Monitor: Cooler Boost on" : "Monitor";
         lblCooling.ForeColor = app.FailsafeEngaged ? Theme.Warn : Theme.ForeMain;
 
         var charge = app.Cached("chargeLimit");
@@ -411,7 +513,7 @@ public sealed class MainForm : Form
                   "service. Turn on \"Use MSI's Dragon Center service\" in Settings → This laptop.";
         foreach (var ctl in chargeButtons.Cast<Control>().Append(sliderCharge).Append(lblBattery).Append(lblChargeOff).Append(lblChargeOffIcon))
             tips.SetToolTip(ctl, TextWrap.Lines(chargeWhy));
-        for (var i = 0; i < ChargePresets.Length; i++)
+        for (var i = 0; i < chargeButtons.Count; i++)
         {
             chargeButtons[i].Activated = charge == ChargePresets[i];
             chargeButtons[i].Enabled = ec.IsAvailable("chargeLimit");
@@ -419,10 +521,17 @@ public sealed class MainForm : Form
         sliderCharge.Enabled = ec.IsAvailable("chargeLimit");
         if (charge is int cv) sliderCharge.SetSilently(Math.Clamp(cv, 50, 100));
 
+        btnAuto.Text = app.AutoOn ? "auto mode on" : "auto mode";
+        btnAuto.Activated = app.AutoOn;
+        btnAuto.Enabled = !ec.ReadOnlyMode;
+        lblAuto.Text = app.AutoOn
+            ? $"Auto: {AppController.ActivityName(app.AutoActivity)}" + (app.AutoReason != "" ? $" ({app.AutoReason})" : "") + (active is not null ? $" → {active.Name}" : "")
+            : "auto mode off: the profile changes only when you pick one";
+        lblAuto.ForeColor = app.AutoOn ? Theme.InUse : Theme.ForeDim;
         lblHotkeyHint.Text = app.HotkeyError is null
-            ? $"Press {app.HotkeyText} in any app to switch to the next profile (e.g. Battery when you unplug)."
+            ? $"{app.HotkeyText.ToLowerInvariant().Replace(" ", "")} in any app: next profile"
             : app.HotkeyError;
-        lblHotkeyHint.ForeColor = app.HotkeyError is null ? Theme.ForeMain : Theme.Warn;
+        lblHotkeyHint.ForeColor = app.HotkeyError is null ? Theme.ForeDim : Theme.Warn;
 
         var hz = app.CurrentRefresh;
         lblScreen.Text = hz is int h ? $"Screen: {h}Hz" + (app.Settings.RefreshAuto ? " (Auto)" : "") : "Screen";
@@ -437,7 +546,7 @@ public sealed class MainForm : Form
             backlightButtons[i].Activated = level == i;
             backlightButtons[i].Enabled = ec.IsAvailable("kbdBacklight");
         }
-        lblMsiApps.Text = MsiServices.Summary(app.MsiApps) + "  ⓘ";
+        lblMsiApps.Text = MsiServices.Summary(app.MsiApps).ToLowerInvariant() + " ?";
         lblMsiApps.ForeColor = app.MsiApps.Any(MsiServices.Interferes) ? Theme.Warn : Theme.ForeDim;
         tips.SetToolTip(lblMsiApps, TextWrap.Lines(MsiServices.Explain(app.MsiApps)));
         btnRestore!.Enabled = app.CanRestore && !ec.ReadOnlyMode;

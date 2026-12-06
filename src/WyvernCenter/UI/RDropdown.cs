@@ -49,28 +49,36 @@ public class RDropdown : Control
     {
         var g = e.Graphics;
         float s = Theme.Px(this);
-        g.Clear(Parent?.BackColor ?? Theme.FormBack);
+        Theme.ClearToParent(g, this);
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
-        Color back = hover ? Theme.Lighten(Theme.ButtonMain, 10) : Theme.ButtonMain;
-        using (var path = Theme.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), 4 * s))
+        Color back = hover ? Theme.ButtonMain : Theme.ButtonSecond;
         using (var brush = new SolidBrush(back))
-            g.FillPath(brush, path);
+            g.FillRectangle(brush, ClientRectangle);
+        // Outlined like the buttons; the accent while its menu is open.
+        using (var pen = new Pen(openMenu is not null ? Theme.Accent : hover ? Theme.BorderMain : Theme.BorderSecond, 1))
+            g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
 
         string text = Items.Count > 0 ? Prefix + Items[selected] : Prefix;
         int pad = (int)(9 * s), chevron = (int)(18 * s);
         TextRenderer.DrawText(g, text, Font, new Rectangle(pad, 0, Width - pad - chevron - pad, Height), Enabled ? ForeColor : Theme.ForeDim, back,
             TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
 
-        using var icon = Theme.IconFont(7.5f);
-        TextRenderer.DrawText(g, Glyphs.ChevronDown, icon, new Rectangle(Width - chevron - pad / 2, 0, chevron, Height), Theme.ForeDim, back,
+        using var icon = Theme.UiFont(9f);
+        TextRenderer.DrawText(g, openMenu is not null ? "\u25B4" : "\u25BE", icon, new Rectangle(Width - chevron - pad / 2, 0, chevron, Height), Theme.ForeDim, back,
             TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
     }
+
+    // A click on the box while its menu is open first closes the menu (Windows does that on mouse-down), then arrives
+    // here as a click: without this it would open the menu again at once, so the menu seemed to flicker and stay.
+    ContextMenuStrip? openMenu;
+    DateTime closedAt;
 
     protected override void OnClick(EventArgs e)
     {
         base.OnClick(e);
-        var menu = new ContextMenuStrip { Renderer = new DarkMenuRenderer(), ShowImageMargin = false, ShowCheckMargin = true, Font = Font };
+        if (openMenu is not null || (DateTime.UtcNow - closedAt).TotalMilliseconds < 250) return;
+        var menu = new ContextMenuStrip { Renderer = new DarkMenuRenderer(), ShowImageMargin = false, ShowCheckMargin = true, Font = Font, DropShadowEnabled = false };
         for (int i = 0; i < Items.Count; i++)
         {
             int index = i;
@@ -79,8 +87,16 @@ public class RDropdown : Control
             menu.Items.Add(item);
         }
         menu.MinimumSize = new Size(Width, 0);
-        menu.Closed += (_, _) => { if (IsHandleCreated && !IsDisposed) BeginInvoke(menu.Dispose); else menu.Dispose(); };
-        menu.Show(this, new Point(0, Height + 2));
+        menu.Closed += (_, _) =>
+        {
+            openMenu = null;
+            closedAt = DateTime.UtcNow;
+            Invalidate();
+            if (IsHandleCreated && !IsDisposed) BeginInvoke(menu.Dispose); else menu.Dispose();
+        };
+        openMenu = menu;
+        Invalidate();
+        menu.Show(this, new Point(0, Height));
     }
 
     protected override bool IsInputKey(Keys keyData) => keyData is Keys.Up or Keys.Down || base.IsInputKey(keyData);
@@ -113,17 +129,17 @@ public sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
 
     protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
     {
-        using var icon = Theme.IconFont(9f);
+        using var icon = Theme.UiFont(9f);
         var r = e.ImageRectangle;
         r.Inflate(4, 4);
-        TextRenderer.DrawText(e.Graphics, Glyphs.Check, icon, r, Theme.Accent,
+        TextRenderer.DrawText(e.Graphics, "\u25CF", icon, r, Theme.Accent,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 
     sealed class DarkColors : ProfessionalColorTable
     {
-        static readonly Color Back = Color.FromArgb(40, 40, 40);
-        static readonly Color Hover = Color.FromArgb(62, 62, 62);
+        static readonly Color Back = Theme.Panel;
+        static readonly Color Hover = Theme.ButtonMain;
 
         public override Color ToolStripDropDownBackground => Back;
         public override Color ImageMarginGradientBegin => Back;

@@ -11,7 +11,11 @@ namespace WyvernCenter.Core.Update;
 /// </summary>
 public static class UpdateSignature
 {
+    /// <summary>Signature of the old single-exe zip (kept for 0.5.x copies, which can only install that).</summary>
     public const string SigName = "WyvernCenter.exe.sig";
+
+    /// <summary>Signature of the folder release: covers the tag and the file list's hash (<see cref="AppManifest"/>).</summary>
+    public const string FolderSigName = "WyvernCenter.manifest.sig";
 
     /// <summary>ECDSA P-256 public keys (X, Y) allowed to sign releases. A new key is added here before an old one is retired.</summary>
     public static readonly IReadOnlyList<ECParameters> ReleaseKeys = new[]
@@ -34,13 +38,19 @@ public static class UpdateSignature
         Encoding.ASCII.GetBytes($"WyvernCenter release\n{tag}\n{exeSha256.ToLowerInvariant()}\n");
 
     /// <summary>True when <paramref name="sigText"/> (base64 of the 64-byte r‖s signature) is valid for any of the keys.</summary>
-    public static bool Verify(string tag, string exeSha256, string sigText, IEnumerable<ECParameters> keys)
+    public static bool Verify(string tag, string exeSha256, string sigText, IEnumerable<ECParameters> keys) =>
+        VerifyMessage(Message(tag, exeSha256), sigText, keys);
+
+    /// <summary>True when <paramref name="sigText"/> signs this tag's file list (its SHA-256) with any of the keys.</summary>
+    public static bool VerifyFolder(string tag, string manifestSha256, string sigText, IEnumerable<ECParameters> keys) =>
+        VerifyMessage(AppManifest.SignedMessage(tag, manifestSha256), sigText, keys);
+
+    private static bool VerifyMessage(byte[] message, string sigText, IEnumerable<ECParameters> keys)
     {
         byte[] sig;
         try { sig = Convert.FromBase64String(sigText.Trim('﻿', ' ', '\r', '\n', '\t')); }
         catch (FormatException) { return false; }
         if (sig.Length != 64) return false;
-        var message = Message(tag, exeSha256);
         foreach (var key in keys)
         {
             try

@@ -265,7 +265,7 @@ public sealed class SettingsForm : Form
         string text;
         if (!app.CanUpdate)
             text = !app.IsAdmin || !SecureStorage.Ready ? "Updates need Wyvern Center running as administrator."
-                : "Development build: updates only work in the published WyvernCenter.exe.";
+                : "Development build: updates only work in a published build (publish.ps1).";
         else if (app.UpdateStatus != "")
             text = app.UpdateStatus;
         else

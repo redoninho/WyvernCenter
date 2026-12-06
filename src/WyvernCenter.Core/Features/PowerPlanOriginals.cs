@@ -2,8 +2,12 @@ using System.Text.Json;
 
 namespace WyvernCenter.Core.Features;
 
-/// <summary>One power plan's CPU settings before Wyvern Center changed them (boost mode, max state %, max frequency).</summary>
-public sealed record PlanValues(uint AcBoost, uint DcBoost, uint AcMax, uint DcMax, uint AcFreq, uint DcFreq);
+/// <summary>
+/// One power plan's CPU settings before Wyvern Center changed them (boost mode, max state %, max frequency; and the max
+/// frequency for the second class of cores on hybrid CPUs, null when not recorded: older files, or Windows lacks it).
+/// </summary>
+public sealed record PlanValues(uint AcBoost, uint DcBoost, uint AcMax, uint DcMax, uint AcFreq, uint DcFreq,
+    uint? AcFreq1 = null, uint? DcFreq1 = null);
 
 /// <summary>
 /// The original CPU power settings of every Windows power plan Wyvern Center has written to, recorded before its first
@@ -57,6 +61,17 @@ public sealed class PowerPlanOriginals
     public bool AddIfMissing(Guid plan, PlanValues values) => Plans.TryAdd(plan, values);
 
     public void Remove(Guid plan) => Plans.Remove(plan);
+
+    /// <summary>
+    /// Adds the class-1 frequency originals to a plan recorded before Wyvern wrote that setting (it hasn't changed them
+    /// yet, so the values read now are the originals). Returns true when the record changed.
+    /// </summary>
+    public bool AddClass1IfMissing(Guid plan, uint ac, uint dc)
+    {
+        if (!Plans.TryGetValue(plan, out var v) || v.AcFreq1 is not null) return false;
+        Plans[plan] = v with { AcFreq1 = ac, DcFreq1 = dc };
+        return true;
+    }
 
     public void Save()
     {

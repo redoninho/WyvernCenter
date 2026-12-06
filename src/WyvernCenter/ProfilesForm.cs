@@ -28,6 +28,8 @@ public sealed class ProfilesForm : Form, IFitsHeight
     private static int GpuNoCapStep => Presets.GpuCapMaxMhz / 50 + 1;
     /// <summary>The power slider counts in watts; the step above the GPU's limit means "no limit".</summary>
     private static int PowerNoLimitStep => Presets.GpuMaxW + 1;
+    /// <summary>The temperature slider counts in °C; the step below the lowest target means "off".</summary>
+    private const int TempOffStep = CpuTempGovernor.MinTargetC - 1;
 
     private const string TurboInfo =
         "How eagerly the CPU goes above its base clock.\n\n" +
@@ -56,6 +58,9 @@ public sealed class ProfilesForm : Form, IFitsHeight
     private readonly CheckBox chkCycle;
     private readonly RButton tabCpu, tabGpu;
     private readonly Panel cpuPanel, gpuPanel, right;
+    private readonly Label lblTemp, lblTempLive;
+    private readonly RSlider sliderTemp;
+    private readonly System.Windows.Forms.Timer tempDebounce = new() { Interval = 450 };
     private readonly Label lblClock, lblGpuClock, lblGpuPower, lblGpuLive, gpuInfo, lblFansLive;
     private readonly RSlider sliderClock, sliderGpu, sliderPower;
     private readonly RDropdown ddTurbo, ddFirmware, ddWindows;
@@ -94,8 +99,8 @@ public sealed class ProfilesForm : Form, IFitsHeight
         {
             if (syncing || ddProfile.SelectedIndex < 0) return;
             var id = listedIds[ddProfile.SelectedIndex];
-            if (app.Ec.ReadOnlyMode) Select(id); // can't switch: just look at it
-            else app.UseProfile(id);             // the window follows the profile in use
+            if (app.Ec.ReadOnlyMode || app.AutoOn) Select(id); // can't switch / Auto picks: just look at it (and edit it)
+            else app.UseProfile(id);                            // the window follows the profile in use
         };
         var actions = L.Row(3, 30, _ => new RButton { Secondary = true, BorderColor = Theme.Gray });
         (btnRename, btnDelete, btnReset) = (actions[0], actions[1], actions[2]);
@@ -133,6 +138,20 @@ public sealed class ProfilesForm : Form, IFitsHeight
             if (!syncing) { clockDebounce.Stop(); clockDebounce.Start(); }
         };
         clockDebounce.Tick += (_, _) => FlushClock();
+        C.Space(6);
+        (_, lblTemp, _) = C.Header(Glyphs.Thermometer, "Temperature target", ProfileText.TempTargetHelp);
+        lblTemp.ForeColor = Theme.ForeMain;
+        sliderTemp = C.Slider(TempOffStep, CpuTempGovernor.MaxTargetC, Theme.Cpu, 1);
+        sliderTemp.LargeStep = 5;
+        sliderTemp.ValueChanged += (_, _) =>
+        {
+            lblTemp.Text = ProfileText.TempTargetLabel(sliderTemp.Value == TempOffStep ? null : sliderTemp.Value);
+            if (!syncing) { tempDebounce.Stop(); tempDebounce.Start(); }
+        };
+        tempDebounce.Tick += (_, _) => FlushTemp();
+        lblTempLive = C.Text("", Theme.ForeDim, 9f, 20);
+        lblTempLive.UseMnemonic = false;
+        lblTempLive.AutoEllipsis = true;
         C.Space(6);
         C.Header(Glyphs.Bolt, "Turbo", TurboInfo);
         ddTurbo = C.Add(new RDropdown(), 30);
@@ -249,6 +268,15 @@ public sealed class ProfilesForm : Form, IFitsHeight
         Edit(p => p.MaxClockMhz = step == NoLimitStep ? null : step * 100);
     }
 
+    /// <summary>Saves a temperature-target change still waiting for the slider to settle.</summary>
+    private void FlushTemp()
+    {
+        if (!tempDebounce.Enabled) return;
+        tempDebounce.Stop();
+        var step = sliderTemp.Value;
+        Edit(p => p.TempTargetC = step == TempOffStep ? null : step);
+    }
+
     /// <summary>Saves a GPU power change still waiting for the slider to settle.</summary>
     private void FlushGpuPower()
     {
@@ -275,6 +303,7 @@ public sealed class ProfilesForm : Form, IFitsHeight
     {
         if (app.Store.Find(id) is null) id = app.Store.ActiveId ?? Presets.Balanced;
         FlushClock();
+        FlushTemp();
         FlushGpu();
         FlushGpuPower();
         if (id != selected) lblFeedback.Text = "";
@@ -343,6 +372,12 @@ public sealed class ProfilesForm : Form, IFitsHeight
             sliderClock.SetSilently(p.MaxClockMhz is int m ? m / 100 : NoLimitStep);
             ShowClock(p.MaxClockMhz);
         }
+        if (!tempDebounce.Enabled)
+        {
+            sliderTemp.SetSilently(p.TempTargetC ?? TempOffStep);
+            lblTemp.Text = ProfileText.TempTargetLabel(p.TempTargetC);
+        }
+        sliderTemp.Enabled = !readOnly;
         ddTurbo.SetSilently(Array.FindIndex(Turbos, t => t.Value == p.Turbo));
         ddFirmware.SetSilently(Array.FindIndex(Levels, l => l.Value == p.Firmware));
         ddWindows.SetSilently(Array.FindIndex(Overlays, o => o.Value == p.Windows));
@@ -419,8 +454,12 @@ public sealed class ProfilesForm : Form, IFitsHeight
         {
             if (IsDisposed) return;
             var (cpu, gpu) = t.Result;
-            if (cpu is not null) cpuEditor.Thresholds = cpu;
-            if (gpu is not null) gpuEditor.Thresholds = gpu;
+            // Only a believable set of temperatures replaces the defaults: rising, within 0-100 °C, the hottest above 40.
+            // (A firmware or simulated laptop that answers zeros would otherwise stack every point at 0°.)
+            static bool Sane(int[]? t) => t is { Length: 6 } && t[^1] > 40 && t.All(v => v is >= 0 and <= 100)
+                                          && t.Zip(t.Skip(1)).All(p => p.Second > p.First);
+            if (Sane(cpu)) cpuEditor.Thresholds = cpu!;
+            if (Sane(gpu)) gpuEditor.Thresholds = gpu!;
         }));
     }
 
@@ -440,6 +479,11 @@ public sealed class ProfilesForm : Form, IFitsHeight
                   + (SelectedInUse && cur.GpuPowerW is int target && app.GpuLimiterCap is int cap && cap < (cur.GpuMaxClockMhz ?? Presets.GpuTopMhz)
                       ? $"  (holding {target} W at {cap} MHz)" : "")
             : "Now: GPU awake" + (app.LastSensors.GpuTemp is int gt3 and > 0 ? $" · {gt3} °C" : "");
+        lblTempLive.Text = cur.TempTargetC is null ? (app.AutoOn && !SelectedInUse ? "Auto mode picks when this profile is used." : "")
+            : !SelectedInUse ? "Applies when this profile is in use."
+            : (s?.CpuTemp ?? app.LastSensors.CpuTemp) is int ct2 and > 0
+                ? $"Now: CPU {ct2} °C · " + (app.TempCapMhz is int cap2 ? $"clock held at {cap2 / 1000.0:F1} GHz" : "not limiting")
+                : "Now: " + (app.TempCapMhz is int cap3 ? $"clock held at {cap3 / 1000.0:F1} GHz" : "not limiting");
         if (!SelectedInUse) { lblFansLive.Text = "not in use: no live readings"; return; }
         if (s is null) { lblFansLive.Text = ""; return; }
         var cpu = s.CpuTemp is int t and > 0 ? $"CPU {t}°C" + (s.CpuFan is int f ? $" {FanPercent.Of(f)}%" : "") : "";
@@ -458,7 +502,8 @@ public sealed class ProfilesForm : Form, IFitsHeight
         }
         wasBusy = app.Busy;
         // Follow the profile in use (switched here, on the main window, by the hotkey or by auto-switch).
-        if (app.Store.ActiveId is { } active && active != selected && !app.Ec.ReadOnlyMode) Select(active);
+        // In Auto mode it stays on the profile being edited.
+        if (app.Store.ActiveId is { } active && active != selected && !app.Ec.ReadOnlyMode && !app.AutoOn) Select(active);
         else RebuildList();
     }
 
@@ -477,6 +522,7 @@ public sealed class ProfilesForm : Form, IFitsHeight
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         FlushClock();
+        FlushTemp();
         FlushGpu();
         FlushGpuPower();
         base.OnFormClosing(e);
@@ -491,6 +537,7 @@ public sealed class ProfilesForm : Form, IFitsHeight
             app.SampleArrived -= OnSample;
             app.ProfilesChanged -= RebuildList;
             clockDebounce.Dispose();
+            tempDebounce.Dispose();
             gpuDebounce.Dispose();
             powerDebounce.Dispose();
         }

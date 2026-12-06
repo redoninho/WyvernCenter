@@ -21,6 +21,10 @@ public sealed class AppSettings
     public string? ProfileOnAc { get; set; }
     public string? ProfileOnBattery { get; set; }
     public bool RefreshAuto { get; set; }
+    /// <summary>Auto mode: the profile follows what the laptop is doing (off until the user turns it on).</summary>
+    public bool AutoMode { get; set; }
+    /// <summary>Which profile Auto mode uses per activity, on the charger and on battery.</summary>
+    public WyvernCenter.Core.Features.AutoProfiles? AutoProfiles { get; set; }
     /// <summary>The EC firmware the user allowed experimental changes on (unconfirmed model); bound to that firmware.</summary>
     public string? ExperimentalFirmware { get; set; }
     /// <summary>
@@ -176,10 +180,26 @@ public static class StartupTask
         var (code, xml) = SchtasksOutput("/Query", "/TN", TaskName, "/XML");
         if (code != 0 || !StartupTaskXml.NeedsRepair(xml)) return null;
         // Only ever point the elevated task at the installed copy in Program Files.
-        var exe = Path.Combine(SecureStorage.InstallDir, "WyvernCenter.exe");
+        var exe = SecureStorage.RunningInstalled ? Environment.ProcessPath! : Path.Combine(SecureStorage.InstallDir, "WyvernCenter.exe");
         if (!xml.Contains(exe, StringComparison.OrdinalIgnoreCase) || !File.Exists(exe)) return null;
         return Create(exe) ? "startup task rebuilt (starts on battery, no time limit)" : "startup task could not be rebuilt";
     }
+
+    /// <summary>
+    /// When the installed copy runs from a version folder and the startup task still starts another copy (the old single
+    /// exe, or the version before an update), points the task at this one. Returns a message for the log, or null.
+    /// </summary>
+    public static string? FollowRunningCopy()
+    {
+        if (!SecureStorage.RunningInstalled) return null;
+        var (code, xml) = SchtasksOutput("/Query", "/TN", TaskName, "/XML");
+        var exe = Environment.ProcessPath!;
+        if (code != 0 || xml.Contains(exe, StringComparison.OrdinalIgnoreCase)) return null;
+        return Create(exe) ? "startup task now starts " + exe : "startup task could not be pointed at " + exe;
+    }
+
+    /// <summary>Points an existing startup task at <paramref name="exe"/> (an installed copy). False when there's no task or it failed.</summary>
+    public static bool PointAt(string exe) => Schtasks("/Query", "/TN", TaskName) == 0 && Create(exe);
 
     /// <summary>The XML goes in Program Files (admin-only), so nothing can swap it before schtasks reads it.</summary>
     private static bool Create(string exe)

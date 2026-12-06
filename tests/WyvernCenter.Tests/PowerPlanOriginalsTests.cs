@@ -26,6 +26,21 @@ public class PowerPlanOriginalsTests : IDisposable
     }
 
     [Fact]
+    public void Class1Originals_AddedOnceToAnOlderRecord_AndKeptThroughSave()
+    {
+        var o = PowerPlanOriginals.Load(PathOf);
+        o.AddIfMissing(Balanced, new PlanValues(2, 2, 100, 100, 0, 0)); // recorded by an older version
+        o.Save();
+        var back = PowerPlanOriginals.Load(PathOf);
+        Assert.Null(back.Plans[Balanced].AcFreq1); // older files read as "not recorded"
+        Assert.True(back.AddClass1IfMissing(Balanced, 0, 0));
+        Assert.False(back.AddClass1IfMissing(Balanced, 2000, 2000)); // the first values stay
+        Assert.False(back.AddClass1IfMissing(HighPerf, 0, 0));       // plan not recorded: nothing to add to
+        back.Save();
+        Assert.Equal(new PlanValues(2, 2, 100, 100, 0, 0, 0, 0), PowerPlanOriginals.Load(PathOf).Plans[Balanced]);
+    }
+
+    [Fact]
     public void ReadsTheOldSinglePlanFile()
     {
         File.WriteAllText(PathOf, "{\"Scheme\":\"" + Balanced + "\",\"AcBoost\":2,\"DcBoost\":4,\"AcMax\":100,\"DcMax\":90,\"AcFreq\":0,\"DcFreq\":0}");

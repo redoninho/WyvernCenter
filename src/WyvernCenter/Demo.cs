@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text;
+using WyvernCenter.Core.Features;
 using WyvernCenter.Core.Verify;
 using WyvernCenter.Core.Wmi2;
 using WyvernCenter.UI;
@@ -19,6 +20,30 @@ internal static class Demo
 {
     public static readonly bool On = Environment.GetEnvironmentVariable("WYVERN_DEMO") == "1";
     public static readonly string DataDir = Path.Combine(Path.GetTempPath(), "WyvernCenterDemo", "data");
+
+    /// <summary>
+    /// Preview only (WYVERN_PREVIEW_REAL=1): copy the user's own profiles and choices from the installed copy's
+    /// settings into the demo's settings, so the preview shows their real profiles. The real file is only read;
+    /// everything the preview changes stays in the demo's temp folder, and the hardware stays simulated.
+    /// </summary>
+    public static void ImportRealSettings()
+    {
+        if (Environment.GetEnvironmentVariable("WYVERN_PREVIEW_REAL") != "1") return;
+        try
+        {
+            var real = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Wyvern Center", "data", "settings.json");
+            var mine = Path.Combine(DataDir, "settings.json");
+            if (!File.Exists(real)) return;
+            var from = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(real))!.AsObject();
+            var to = File.Exists(mine) ? System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(mine))!.AsObject() : new System.Text.Json.Nodes.JsonObject();
+            foreach (var key in new[] { "ActiveProfile", "Profiles", "AutoProfiles", "RefreshAuto", "ChargeLimit", "UiScale",
+                                        "HotkeyModifiers", "HotkeyKey", "OverlayHotkeyModifiers", "OverlayHotkeyKey" })
+                if (from[key] is { } v) to[key] = v.DeepClone();
+            Directory.CreateDirectory(DataDir);
+            File.WriteAllText(mine, to.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch { /* a preview without the user's profiles is still a preview */ }
+    }
 
     [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hWnd, int index);
     [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr hWnd, int index, int value);
@@ -69,8 +94,21 @@ internal static class Demo
         {
             Add("main", () => true, () => ShowUnseen(main));
             Add("main shot", () => Held(2.5), () => Save(main, dir, "9-main-window-after-set-up"));
+            // The look with a profile in use (the flag only: nothing is applied to the simulated laptop).
+            MainForm? picked = null;
+            Add("picked", () => true, () => { app.Store.ActiveId = Presets.Balanced; picked = new MainForm(app); ShowUnseen(picked); });
+            CommandPalette? palette = null;
+            Add("picked shot", () => Held(1.5), () => { Save(picked!, dir, "9b-main-window-profile-in-use"); palette = picked!.ShowPalette(unseen: true); });
+            Add("palette shot", () => Held(1), () => { Save(palette!, dir, "9c-command-palette"); palette!.Close(); picked!.Close(); app.Store.ActiveId = null; });
             Add("profiles", () => true, () => { profiles = new ProfilesForm(app); ShowUnseen(profiles); });
             Add("profiles shot", () => Held(2.5), () => Save(profiles!, dir, "10-fan-curves-with-rpm"));
+            // Auto mode as the window shows it (the flag only: nothing is applied, the simulated laptop isn't switched).
+            MainForm? autoMain = null;
+            Add("auto", () => true, () => { app.Settings.AutoMode = true; autoMain = new MainForm(app); ShowUnseen(autoMain); });
+            Add("auto main shot", () => Held(1.5), () => { Save(autoMain!, dir, "11-main-window-auto-mode"); app.Settings.AutoMode = false; autoMain!.Close(); });
+            AutoProfilesForm? auto = null;
+            Add("auto profiles", () => true, () => { auto = new AutoProfilesForm(app); ShowUnseen(auto); });
+            Add("auto profiles shot", () => Held(1.5), () => Save(auto!, dir, "12-auto-profiles"));
         }
         else
         {

@@ -71,8 +71,23 @@ public static class SecureStorage
         }
     }
 
+    /// <summary>The folder this copy runs from.</summary>
+    public static string RunningDir => Path.GetFullPath(AppContext.BaseDirectory).TrimEnd('\\');
+
+    /// <summary>
+    /// True for the installed copy: a version folder (Program Files\Wyvern Center\app-x.y.z, from 0.6) or, for the
+    /// single-exe versions before it, the install folder itself.
+    /// </summary>
     public static bool RunningInstalled =>
-        string.Equals(Path.GetFullPath(AppContext.BaseDirectory).TrimEnd('\\'), InstallDir, StringComparison.OrdinalIgnoreCase);
+        string.Equals(RunningDir, InstallDir, StringComparison.OrdinalIgnoreCase)
+        || (string.Equals(Path.GetDirectoryName(RunningDir), InstallDir, StringComparison.OrdinalIgnoreCase)
+            && WyvernCenter.Core.Update.UpdateInstaller.IsVersionFolder(Path.GetFileName(RunningDir)));
+
+    /// <summary>A published folder build: it carries its signed-off file list (dev builds don't).</summary>
+    public static bool IsFolderBuild => !IsSingleFile && File.Exists(Path.Combine(RunningDir, WyvernCenter.Core.Update.AppManifest.FileName));
+
+    /// <summary>A build that can be installed and updated (the published folder, or the old single exe).</summary>
+    public static bool IsPublished => IsSingleFile || IsFolderBuild;
 
     /// <summary>True for the published single-file build (no loose DLLs that could be swapped or planted).</summary>
     public static readonly string[] NativeCompanions =
@@ -83,16 +98,29 @@ public static class SecureStorage
     public static bool IsSingleFile => string.IsNullOrEmpty(typeof(SecureStorage).Assembly.Location);
 
     /// <summary>
-    /// Copies the running single-file exe (and nothing else) into Program Files and returns its path. Dev builds are
-    /// refused: their folder is user-writable and full of loose DLLs, which an elevated logon task must never load.
+    /// Copies this build into Program Files and returns the installed exe. A folder build goes to its own version folder
+    /// (app-x.y.z), exactly the files its file list names, each checked against it; the old single exe is copied as
+    /// before. Dev builds are refused: their folder is user-writable and full of unlisted DLLs, which an elevated logon
+    /// task must never load.
     /// </summary>
     public static string Install()
     {
+        if (RunningInstalled) return Environment.ProcessPath!;
+        if (IsFolderBuild)
+        {
+            var manifestBytes = File.ReadAllBytes(Path.Combine(RunningDir, WyvernCenter.Core.Update.AppManifest.FileName));
+            var entries = WyvernCenter.Core.Update.AppManifest.Parse(System.Text.Encoding.UTF8.GetString(manifestBytes));
+            var version = WyvernCenter.Core.Update.UpdateRelease.ParseVersion(AppController.Version);
+            var dir = Path.Combine(InstallDir, WyvernCenter.Core.Update.UpdateInstaller.FolderName(version));
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); // a half-finished earlier attempt
+            try { WyvernCenter.Core.Update.AppManifest.CopyVerified(RunningDir, dir, entries, manifestBytes); }
+            catch { try { Directory.Delete(dir, recursive: true); } catch { } throw; }
+            return Path.Combine(dir, WyvernCenter.Core.Update.AppManifest.ExeName);
+        }
         var name = Path.GetFileName(Environment.ProcessPath!);
         var target = Path.Combine(InstallDir, name);
-        if (RunningInstalled) return target;
         if (!IsSingleFile)
-            throw new InvalidOperationException("This is a development build. Run publish.ps1 and start dist\\WyvernCenter.exe to install for startup.");
+            throw new InvalidOperationException("This is a development build. Run publish.ps1 and start dist\\WyvernCenter\\WyvernCenter.exe to install for startup.");
         Directory.CreateDirectory(InstallDir);
         File.Copy(Environment.ProcessPath!, target, overwrite: true);
         // The runtime's few native companions that can't live inside the bundle; an explicit list, never a wildcard.

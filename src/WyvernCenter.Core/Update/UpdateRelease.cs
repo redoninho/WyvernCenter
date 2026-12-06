@@ -3,9 +3,9 @@ using System.Text.RegularExpressions;
 
 namespace WyvernCenter.Core.Update;
 
-/// <summary>A GitHub release Wyvern Center can update to: its version, the three files the release workflow uploads and the
-/// maintainer's signature.</summary>
-public sealed record ReleaseInfo(Version Version, string Tag, string ZipName, string ZipUrl, string ZipShaUrl, string ExeShaUrl, string SigUrl);
+/// <summary>A GitHub release Wyvern Center can update to: its version, the folder zip and its checksum, and the maintainer's
+/// signature of the zip's file list.</summary>
+public sealed record ReleaseInfo(Version Version, string Tag, string ZipName, string ZipUrl, string ZipShaUrl, string SigUrl);
 
 /// <summary>
 /// Reads GitHub's "latest release" answer. Everything is checked against fixed expectations (this repo, a plain vX.Y.Z
@@ -18,6 +18,8 @@ public static partial class UpdateRelease
     public const string LatestApi = "https://api.github.com/repos/" + Repo + "/releases/latest";
     public const string DownloadPrefix = "https://github.com/" + Repo + "/releases/download/";
     public const string ExeName = "WyvernCenter.exe";
+
+    public static string FolderZipName(string plainVersion) => $"WyvernCenter-{plainVersion}-folder.zip";
 
     [GeneratedRegex(@"^v(\d{1,4})\.(\d{1,4})\.(\d{1,4})$")]
     private static partial Regex TagPattern();
@@ -39,7 +41,8 @@ public static partial class UpdateRelease
             if (!m.Success) return null;
             var version = new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value));
             var plain = $"{version.Major}.{version.Minor}.{version.Build}";
-            var zipName = $"WyvernCenter-{plain}.zip";
+            // The folder build (WyvernCenter-x.y.z-folder.zip). Releases also carry the old single-exe zip, only for 0.5.x copies.
+            var zipName = FolderZipName(plain);
             if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) return null;
 
             string? Asset(string name)
@@ -53,9 +56,8 @@ public static partial class UpdateRelease
             }
 
             // No signature yet (just built, not signed): not offered; the next check sees it once it's signed.
-            return Asset(zipName) is { } zip && Asset(zipName + ".sha256") is { } zipSha && Asset(ExeName + ".sha256") is { } exeSha
-                   && Asset(UpdateSignature.SigName) is { } sig
-                ? new ReleaseInfo(version, tag, zipName, zip, zipSha, exeSha, sig)
+            return Asset(zipName) is { } zip && Asset(zipName + ".sha256") is { } zipSha && Asset(UpdateSignature.FolderSigName) is { } sig
+                ? new ReleaseInfo(version, tag, zipName, zip, zipSha, sig)
                 : null;
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException or OverflowException)

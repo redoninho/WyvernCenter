@@ -180,7 +180,7 @@ public sealed class MonitorForm : Form, IFitsHeight
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var px = Theme.Px(this);
             using var titleFont = Theme.UiFont(10f);
-            using var bigFont = new Font("Segoe UI Semibold", 14.5f * Theme.UserScale);
+            using var bigFont = new Font(Theme.MonoName, 0.9f * 14.5f * Theme.UserScale);
             using var smallFont = Theme.UiFont(9.25f);
             using var dim = new SolidBrush(Color.FromArgb(190, 190, 196)); // light grey: readable on the dark tiles
             using var fore = new SolidBrush(Theme.ForeMain);

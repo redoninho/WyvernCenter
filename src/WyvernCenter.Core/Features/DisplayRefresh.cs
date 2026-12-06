@@ -9,7 +9,41 @@ public static class DisplayRefresh
         modes.Where(m => m.W == width && m.H == height && m.Hz > 1).Select(m => m.Hz).Distinct().OrderBy(h => h).ToArray();
 
     /// <summary>The device name (e.g. \\.\DISPLAY1) of the internal panel, or null if it can't be identified.</summary>
-    public static string? InternalDisplay()
+    /// <remarks>
+    /// Asks Windows which active display is connected internally (eDP / LVDS / "internal"): an external monitor can be
+    /// driven by the Intel iGPU too and can come first in the list (seen: an MSI monitor at 120 Hz listed before the
+    /// laptop's own 144 Hz AUO panel). The older guess (first Intel display, else the primary) is the fallback.
+    /// </remarks>
+    public static string? InternalDisplay() => InternalByConnection() ?? FirstIntelDisplay();
+
+    private static string? InternalByConnection()
+    {
+        try
+        {
+            if (GetDisplayConfigBufferSizes(QdcOnlyActivePaths, out var nPaths, out var nModes) != 0) return null;
+            var paths = new PathInfo[nPaths];
+            var modes = new ModeInfo[nModes];
+            if (QueryDisplayConfig(QdcOnlyActivePaths, ref nPaths, paths, ref nModes, modes, IntPtr.Zero) != 0) return null;
+            for (var i = 0; i < nPaths; i++)
+            {
+                var tech = paths[i].targetOutputTechnology;
+                if (tech is not (TechInternal or TechLvds or TechEdp or TechUdiEmbedded)) continue;
+                var name = new SourceDeviceName
+                {
+                    type = GetSourceName,
+                    size = Marshal.SizeOf<SourceDeviceName>(),
+                    adapterLow = paths[i].sourceAdapterLow,
+                    adapterHigh = paths[i].sourceAdapterHigh,
+                    id = paths[i].sourceId,
+                };
+                if (DisplayConfigGetDeviceInfo(ref name) == 0 && !string.IsNullOrEmpty(name.viewGdiDeviceName)) return name.viewGdiDeviceName;
+            }
+        }
+        catch { /* older Windows or a driver without display config: fall back */ }
+        return null;
+    }
+
+    private static string? FirstIntelDisplay()
     {
         var dd = new DisplayDevice { cb = Marshal.SizeOf<DisplayDevice>() };
         string? fallback = null;
@@ -47,6 +81,39 @@ public static class DisplayRefresh
         dm.dmFields = DmDisplayFrequency;
         return ChangeDisplaySettingsEx(device, ref dm, IntPtr.Zero, CdsUpdateRegistry, IntPtr.Zero) == 0;
     }
+
+    private const uint QdcOnlyActivePaths = 2;
+    private const uint TechLvds = 6, TechEdp = 11, TechUdiEmbedded = 13, TechInternal = 0x80000000;
+    private const int GetSourceName = 1;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PathInfo
+    {
+        public uint sourceAdapterLow; public int sourceAdapterHigh; public uint sourceId; public uint sourceModeIdx; public uint sourceFlags;
+        public uint targetAdapterLow; public int targetAdapterHigh; public uint targetId; public uint targetModeIdx;
+        public uint targetOutputTechnology; public uint targetRotation; public uint targetScaling;
+        public uint refreshNum, refreshDen; public uint targetScanline; public int targetAvailable; public uint targetFlags;
+        public uint flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Size = 64)]
+    private struct ModeInfo { public uint infoType; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SourceDeviceName
+    {
+        public int type; public int size; public uint adapterLow; public int adapterHigh; public uint id;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string viewGdiDeviceName;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern int GetDisplayConfigBufferSizes(uint flags, out uint numPaths, out uint numModes);
+
+    [DllImport("user32.dll")]
+    private static extern int QueryDisplayConfig(uint flags, ref uint numPaths, [Out] PathInfo[] paths, ref uint numModes, [Out] ModeInfo[] modes, IntPtr topology);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int DisplayConfigGetDeviceInfo(ref SourceDeviceName request);
 
     private static DevMode NewMode() => new() { dmSize = (short)Marshal.SizeOf<DevMode>() };
 

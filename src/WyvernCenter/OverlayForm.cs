@@ -46,9 +46,9 @@ public sealed class OverlayForm : Form
         if (IsDisposed) return;
         _ = Handle;
         var scale = DeviceDpi / 96f * Theme.UserScale;
-        using var labelFont = new Font("Segoe UI", 10f * Theme.UserScale, FontStyle.Bold);
-        using var valueFont = new Font("Segoe UI", 10f * Theme.UserScale);
-        using var bigFont = new Font("Segoe UI", 15f * Theme.UserScale, FontStyle.Bold);
+        using var labelFont = new Font(Theme.MonoName, 0.9f * 10f * Theme.UserScale, FontStyle.Bold);
+        using var valueFont = new Font(Theme.MonoName, 0.9f * 10f * Theme.UserScale);
+        using var bigFont = new Font(Theme.MonoName, 0.9f * 15f * Theme.UserScale, FontStyle.Bold);
         int pad = (int)(8 * scale), gap = (int)(10 * scale), lineH = (int)(19 * scale), bigH = (int)(27 * scale), graphH = (int)(30 * scale);
         int RowH(OverlayLine l) => l.Graph is not null ? graphH : l.Big ? bigH : lineH;
 
@@ -135,7 +135,7 @@ public sealed class OverlayForm : Form
             pts.Add(new PointF(r.Left + i * step, r.Bottom - r.Height * (float)Math.Clamp(v / peak, 0, 1)));
         }
         Flush();
-        using var small = new Font("Segoe UI", 7.5f * Theme.UserScale);
+        using var small = new Font(Theme.MonoName, 0.9f * 7.5f * Theme.UserScale);
         using var dim = new SolidBrush(Color.FromArgb(200, 255, 255, 255));
         var text = $"{peak:F0}";
         var size = g.MeasureString(text, small);
