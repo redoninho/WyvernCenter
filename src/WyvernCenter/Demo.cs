@@ -102,6 +102,20 @@ internal static class Demo
             Add("palette shot", () => Held(1), () => { Save(palette!, dir, "9c-command-palette"); palette!.Close(); picked!.Close(); app.Store.ActiveId = null; });
             Add("profiles", () => true, () => { profiles = new ProfilesForm(app); ShowUnseen(profiles); });
             Add("profiles shot", () => Held(2.5), () => Save(profiles!, dir, "10-fan-curves-with-rpm"));
+            // The same window on the Extreme profile (crowded curve points), with the clock slider at a few positions.
+            ProfilesForm? extreme = null;
+            Add("extreme", () => true, () => { app.Store.ActiveId = Presets.Extreme; extreme = new ProfilesForm(app); ShowUnseen(extreme); });
+            Add("extreme shot", () => Held(2), () => Save(extreme!, dir, "10b-edit-profile-extreme"));
+            foreach (var step in new[] { 30, 12 })
+            {
+                Add("clock " + step, () => true, () =>
+                {
+                    var slider = (RSlider)typeof(ProfilesForm).GetField("sliderClock", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(extreme)!;
+                    slider.Value = step;
+                });
+                Add("clock shot " + step, () => Held(1), () => Save(extreme!, dir, "10c-edit-profile-clock-" + step));
+            }
+            Add("extreme close", () => true, () => { extreme!.Close(); app.Store.ActiveId = null; });
             // Auto mode as the window shows it (the flag only: nothing is applied, the simulated laptop isn't switched).
             MainForm? autoMain = null;
             Add("auto", () => true, () => { app.Settings.AutoMode = true; autoMain = new MainForm(app); ShowUnseen(autoMain); });

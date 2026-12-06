@@ -165,15 +165,43 @@ public sealed class CurveEditor : Control
             var r = (big ? 7.5f : 5.5f) * px;
             g.FillEllipse(ring, pts[i].X - r - 2 * px, pts[i].Y - r - 2 * px, 2 * r + 4 * px, 2 * r + 4 * px);
             g.FillEllipse(fill, pts[i].X - r, pts[i].Y - r, 2 * r, 2 * r);
-            if (dimmed) continue;
-            var text = big && Rpm(speeds[i]) is int seen
-                ? $"{thresholds[i]}°C · {FanPercent.Of(speeds[i])}% · ≈{Math.Round(seen / 100.0) * 100:F0} RPM"
-                : big ? $"{thresholds[i]}°C · {FanPercent.Of(speeds[i])}%" : $"{FanPercent.Of(speeds[i])}%";
-            var size = g.MeasureString(text, small);
-            var x = Math.Clamp(pts[i].X - size.Width / 2, p.Left, p.Right - size.Width);
-            var y = Math.Max(p.Top - 2 * px, pts[i].Y - r - size.Height - 5 * px);
-            if (big) g.FillRectangle(chip, x - 3 * px, y, size.Width + 6 * px, size.Height);
-            g.DrawString(text, small, big ? fore2 : dim, x, y);
+        }
+        if (!dimmed)
+        {
+            // Labels: a point's value sits above it, or below when it's at the top of the plot. A label is left out
+            // when it would touch one already drawn (points bunched together, or a flat run at one speed), so a crowded
+            // curve stays readable; the point under the mouse always shows its full label, on top of the rest.
+            RectangleF Place(int i, string text, float r)
+            {
+                var size = g.MeasureString(text, small);
+                var x = Math.Clamp(pts[i].X - size.Width / 2, p.Left, p.Right - size.Width);
+                var above = pts[i].Y - r - size.Height - 4 * px;
+                var y = above >= p.Top - 2 * px ? above : pts[i].Y + r + 4 * px;
+                return new RectangleF(x, y, size.Width, size.Height);
+            }
+            var active = drag >= 0 ? drag : hoverPoint;
+            var drawn = new List<RectangleF>();
+            for (var i = 0; i < pts.Length; i++)
+            {
+                if (i == active) continue;
+                var text = $"{FanPercent.Of(speeds[i])}%";
+                var box = Place(i, text, 5.5f * px);
+                var roomy = RectangleF.Inflate(box, 3 * px, 1 * px);
+                if (drawn.Any(d => d.IntersectsWith(roomy))) continue;
+                // A flat run says its speed once, at its first point.
+                if (i > 0 && speeds[i] == speeds[i - 1] && Math.Abs(pts[i].X - pts[i - 1].X) < box.Width * 2.2f) continue;
+                drawn.Add(box);
+                g.DrawString(text, small, dim, box.X, box.Y);
+            }
+            if (active >= 0)
+            {
+                var text = Rpm(speeds[active]) is int seen
+                    ? $"{thresholds[active]}°C · {FanPercent.Of(speeds[active])}% · ≈{Math.Round(seen / 100.0) * 100:F0} RPM"
+                    : $"{thresholds[active]}°C · {FanPercent.Of(speeds[active])}%";
+                var box = Place(active, text, 7.5f * px);
+                g.FillRectangle(chip, box.X - 3 * px, box.Y, box.Width + 6 * px, box.Height);
+                g.DrawString(text, small, fore2, box.X, box.Y);
+            }
         }
 
         if (live is { } lv && lv.Temp > 0)
@@ -184,8 +212,14 @@ public sealed class CurveEditor : Control
             g.DrawLine(guide, x, p.Top, x, p.Bottom);
             using var dot = new SolidBrush(Theme.ForeMain);
             g.FillEllipse(dot, x - 5 * px, y - 5 * px, 10 * px, 10 * px);
+            // The readout sits at the foot of its line, clear of the curve's points and their labels at the top.
             var label = $"now {lv.Temp}°C · {FanPercent.Of(lv.Fan)}%";
-            g.DrawString(label, small, dot, Math.Min(x + 6 * px, p.Right - g.MeasureString(label, small).Width), p.Top + 2 * px);
+            var ls = g.MeasureString(label, small);
+            var lx = x + 6 * px + ls.Width <= p.Right ? x + 6 * px : x - 6 * px - ls.Width;
+            var ly = p.Bottom - ls.Height - 3 * px;
+            using (var back = new SolidBrush(Color.FromArgb(200, BackColor)))
+                g.FillRectangle(back, lx - 2 * px, ly, ls.Width + 4 * px, ls.Height);
+            g.DrawString(label, small, dot, lx, ly);
         }
 
         if (dimmed && !string.IsNullOrEmpty(overlayText))

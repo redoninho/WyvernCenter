@@ -81,8 +81,15 @@ public sealed class UpdateDownloader : IDisposable
                 byte[] manifestBytes;
                 await using (var ms = manifestEntry.Open())
                 {
+                    // The size the zip claims isn't trusted: stop reading at the limit.
                     var buffer = new MemoryStream();
-                    await ms.CopyToAsync(buffer, ct).ConfigureAwait(false);
+                    var chunk = new byte[16384];
+                    int n;
+                    while ((n = await ms.ReadAsync(chunk, ct).ConfigureAwait(false)) > 0)
+                    {
+                        if (buffer.Length + n > MaxSmallBytes) throw new InvalidDataException("The file list is unexpectedly large.");
+                        buffer.Write(chunk, 0, n);
+                    }
                     manifestBytes = buffer.ToArray();
                 }
                 if (!UpdateSignature.VerifyFolder(release.Tag, AppManifest.TextSha(manifestBytes), signature, keys))
@@ -90,9 +97,14 @@ public sealed class UpdateDownloader : IDisposable
                 var entries = AppManifest.Parse(System.Text.Encoding.UTF8.GetString(manifestBytes));
                 var listed = entries.ToDictionary(e => e.Path, StringComparer.Ordinal);
 
-                // Exactly the listed files: nothing extra, nothing missing, no folders-as-files, no odd names.
+                // Exactly the listed files: each once (names compared ignoring case, as Windows does), one file list,
+                // nothing extra, nothing missing. Counting alone isn't enough: a duplicate could stand in for a missing file.
                 var files = zip.Entries.Where(e => !(e.FullName.EndsWith('/') && e.Length == 0)).ToList();
+                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var e in files)
+                    if (!names.Add(e.FullName)) throw new InvalidDataException($"The zip holds {e.FullName} twice.");
                 if (files.Count != entries.Count + 1) throw new InvalidDataException("The zip doesn't hold exactly the files its list names.");
+                var written = new HashSet<string>(StringComparer.Ordinal);
                 long total = 0;
                 Directory.CreateDirectory(folder);
                 foreach (var entry in files)
@@ -100,6 +112,7 @@ public sealed class UpdateDownloader : IDisposable
                     if (entry.FullName == AppManifest.FileName) continue;
                     if (!listed.TryGetValue(entry.FullName, out var expected))
                         throw new InvalidDataException($"The zip holds a file its list doesn't name: {entry.FullName}");
+                    written.Add(entry.FullName);
                     total += entry.Length;
                     if (entry.Length > MaxBytes || total > MaxBytes) throw new InvalidDataException("The release unpacks far bigger than expected.");
                     var dest = AppManifest.Under(folder, entry.FullName);
@@ -109,6 +122,7 @@ public sealed class UpdateDownloader : IDisposable
                     if (await CopyHashedAsync(source, target, null, null, ct).ConfigureAwait(false) != expected.Sha256)
                         throw new InvalidDataException($"{entry.FullName} doesn't match the release's file list.");
                 }
+                if (!written.SetEquals(listed.Keys)) throw new InvalidDataException("The zip is missing files its list names.");
                 File.WriteAllBytes(Path.Combine(folder, AppManifest.FileName), manifestBytes);
             }
 
@@ -185,19 +199,93 @@ public sealed class UpdateDownloader : IDisposable
 /// </summary>
 public static partial class UpdateInstaller
 {
-    [System.Text.RegularExpressions.GeneratedRegex(@"^app-\d{1,4}\.\d{1,4}\.\d{1,4}$")]
+    [System.Text.RegularExpressions.GeneratedRegex(@"^app-[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\z")]
     private static partial System.Text.RegularExpressions.Regex FolderPattern();
 
     public static string FolderName(Version v) => $"app-{v.Major}.{v.Minor}.{v.Build}";
 
     public static bool IsVersionFolder(string name) => FolderPattern().IsMatch(name);
 
-    /// <summary>What the single-exe versions (before 0.6) put in the install folder.</summary>
+    /// <summary>The version in a folder name of the form app-x.y.z, or null.</summary>
+    public static Version? FolderVersion(string name)
+    {
+        if (!IsVersionFolder(name)) return null;
+        var p = name[4..].Split('.');
+        return new Version(int.Parse(p[0]), int.Parse(p[1]), int.Parse(p[2]));
+    }
+
+    /// <summary>
+    /// True when a whole copy of a higher version than <paramref name="runningDir"/>'s sits in <paramref name="installDir"/>.
+    /// An older copy that gets started (by hand, from a leftover folder) must then leave the launcher and the newer
+    /// folder alone: only the newest version tidies up.
+    /// </summary>
+    public static bool NewerVersionInstalled(string installDir, string runningDir)
+    {
+        if (FolderVersion(Path.GetFileName(runningDir.TrimEnd(Path.DirectorySeparatorChar))) is not { } mine) return false;
+        try
+        {
+            foreach (var dir in Directory.EnumerateDirectories(installDir))
+            {
+                var info = new DirectoryInfo(dir);
+                if (FolderVersion(info.Name) is not { } v || v <= mine || info.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                if (File.Exists(Path.Combine(dir, AppManifest.ExeName)) && File.Exists(Path.Combine(dir, AppManifest.FileName))) return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return false;
+    }
+
+    /// <summary>
+    /// Removes the user's .NET runtime settings (profiler DLLs, start-up hooks and the like: COR_*, CORECLR_*, DOTNET_*,
+    /// COMPlus_*) from a process this elevated app is about to start, so the copy it starts can't be made to load a DLL a
+    /// non-admin program chose. The launcher does the same for the copy started at logon.
+    /// </summary>
+    public static void ScrubRuntimeSettings(System.Diagnostics.ProcessStartInfo psi)
+    {
+        foreach (var key in psi.Environment.Keys.ToList())
+            if (key.StartsWith("COR_", StringComparison.OrdinalIgnoreCase) || key.StartsWith("CORECLR_", StringComparison.OrdinalIgnoreCase)
+                || key.StartsWith("DOTNET_", StringComparison.OrdinalIgnoreCase) || key.StartsWith("COMPLUS_", StringComparison.OrdinalIgnoreCase))
+                psi.Environment.Remove(key);
+    }
+
+    /// <summary>The runtime DLLs the single-exe versions (before 0.6) kept next to their exe, and a replaced exe.</summary>
     public static readonly string[] LegacyFiles =
     {
-        "WyvernCenter.exe", "WyvernCenter.old.exe",
-        "D3DCompiler_47_cor3.dll", "PenImc_cor3.dll", "PresentationNative_cor3.dll", "vcruntime140_cor3.dll", "wpfgfx_cor3.dll",
+        OldName, "D3DCompiler_47_cor3.dll", "PenImc_cor3.dll", "PresentationNative_cor3.dll", "vcruntime140_cor3.dll", "wpfgfx_cor3.dll",
     };
+
+    public const string OldName = "WyvernCenter.old.exe";
+
+    /// <summary>Where a version folder carries the launcher (listed in its file list, so it is signed like the rest).</summary>
+    public static string LauncherIn(string versionDir) => Path.Combine(versionDir, "launcher", AppManifest.ExeName);
+
+    /// <summary>The launcher's fixed place: the install folder's own WyvernCenter.exe.</summary>
+    public static string LauncherPath(string installDir) => Path.Combine(installDir, AppManifest.ExeName);
+
+    /// <summary>
+    /// Puts this version's launcher at <paramref name="installDir"/>\WyvernCenter.exe, the one path that never changes
+    /// (the startup task, pins and shortcuts point at it; it starts the newest version folder). Whatever is there (the
+    /// pre-0.6 single exe, perhaps still running, or an older launcher) is renamed aside, which Windows allows even for
+    /// a running exe, and removed by <see cref="CleanUp"/>. Returns the launcher's path, or null when this version has none.
+    /// </summary>
+    public static string? InstallLauncher(string installDir, string versionDir)
+    {
+        var source = LauncherIn(versionDir);
+        if (!File.Exists(source)) return null;
+        var target = LauncherPath(installDir);
+        if (File.Exists(target))
+        {
+            if (AppManifest.FileSha(target) == AppManifest.FileSha(source)) return target;
+            var old = Path.Combine(installDir, OldName);
+            if (File.Exists(old)) File.Delete(old);
+            File.Move(target, old);
+            try { File.Copy(source, target); }
+            catch { if (!File.Exists(target)) File.Move(old, target); throw; }
+            return target;
+        }
+        File.Copy(source, target);
+        return target;
+    }
 
     /// <summary>
     /// Moves the verified folder <paramref name="staged"/> to <paramref name="installDir"/>\app-x.y.z and returns the exe
@@ -224,24 +312,27 @@ public static partial class UpdateInstaller
 
     /// <summary>
     /// Removes what earlier versions and updates left behind: the download folder and, when this copy runs from a
-    /// version folder, the other version folders and the old single exe with its DLLs. Never touches anything else (the
-    /// data folder stays). Never throws.
+    /// version folder, the OLDER version folders and the old single exe with its DLLs. Never touches anything else (the
+    /// data folder stays), and never a newer version's folder. Never throws.
     /// </summary>
-    public static void CleanUp(string installDir, string stagingDir, string? runningDir)
+    /// <param name="launcherInPlace">True when the install folder's WyvernCenter.exe is the launcher (kept); false when
+    /// it is still the pre-0.6 single exe (removed, so an old version can't be started by mistake).</param>
+    public static void CleanUp(string installDir, string stagingDir, string? runningDir, bool launcherInPlace = true)
     {
         try { if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, recursive: true); } catch { }
-        if (runningDir is null || !IsVersionFolder(Path.GetFileName(runningDir.TrimEnd(Path.DirectorySeparatorChar)))) return;
+        if (runningDir is null || FolderVersion(Path.GetFileName(runningDir.TrimEnd(Path.DirectorySeparatorChar))) is not { } mine) return;
+        if (NewerVersionInstalled(installDir, runningDir)) return; // an older copy was started: it tidies nothing
         try
         {
             foreach (var dir in Directory.EnumerateDirectories(installDir))
             {
                 var info = new DirectoryInfo(dir);
-                if (!IsVersionFolder(info.Name) || SameDir(dir, runningDir) || info.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                if (FolderVersion(info.Name) is not { } v || v >= mine || SameDir(dir, runningDir) || info.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
                 try { info.Delete(recursive: true); } catch { }
             }
         }
         catch { }
-        foreach (var name in LegacyFiles)
+        foreach (var name in launcherInPlace ? LegacyFiles : LegacyFiles.Append(AppManifest.ExeName))
             try { var f = Path.Combine(installDir, name); if (File.Exists(f)) File.Delete(f); } catch { }
     }
 

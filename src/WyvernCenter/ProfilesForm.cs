@@ -111,12 +111,13 @@ public sealed class ProfilesForm : Form, IFitsHeight
         btnReset.Text = "Reset";
         btnReset.Glyph = Glyphs.Refresh;
         btnReset.Click += (_, _) => Reset();
-        chkCycle = L.Add(new CheckBox { ForeColor = Theme.ForeMain }, 24);
+        chkCycle = L.Add(new RCheckBox { ForeColor = Theme.ForeMain }, 26);
         chkCycle.CheckedChanged += (_, _) => { if (!syncing) app.SetInCycle(selected, chkCycle.Checked); };
         L.Tip(chkCycle, ProfileText.CycleHelp);
-        lblFeedback = L.Text("", Theme.ForeDim, 8.75f, 22);
-        lblFeedback.UseMnemonic = false;
-        lblFeedback.AutoEllipsis = true;
+        // A hairline between "which profile" and "what it does".
+        L.Space(4);
+        L.Add(new Label { BackColor = Theme.BorderSecond }, 1);
+        L.Space(6);
 
         var tabs = L.Row(2, 32, i => new RButton { Text = i == 0 ? "CPU" : "GPU", Glyph = i == 0 ? Glyphs.Power : Glyphs.Screen, BorderColor = i == 0 ? Theme.Cpu : Theme.Gpu });
         (tabCpu, tabGpu) = (tabs[0], tabs[1]);
@@ -127,7 +128,8 @@ public sealed class ProfilesForm : Form, IFitsHeight
         left.Controls.Add(cpuPanel);
         left.Controls.Add(gpuPanel);
 
-        var C = new UiLayout(cpuPanel, 380);
+        // The small settings have plain bold titles (no accent bar each): the bar is for the window's main sections.
+        var C = new UiLayout(cpuPanel, 380) { HeaderBars = false };
         (_, lblClock, _) = C.Header(Glyphs.Thermometer, "Max CPU clock", ProfileText.ClockHelp);
         lblClock.ForeColor = Theme.ForeMain;
         sliderClock = C.Slider(Presets.MinMhz / 100, NoLimitStep, Theme.Cpu, 1);
@@ -149,10 +151,9 @@ public sealed class ProfilesForm : Form, IFitsHeight
             if (!syncing) { tempDebounce.Stop(); tempDebounce.Start(); }
         };
         tempDebounce.Tick += (_, _) => FlushTemp();
-        lblTempLive = C.Text("", Theme.ForeDim, 9f, 20);
+        lblTempLive = C.Text("", Theme.ForeDim, 9f, 18);
         lblTempLive.UseMnemonic = false;
         lblTempLive.AutoEllipsis = true;
-        C.Space(6);
         C.Header(Glyphs.Bolt, "Turbo", TurboInfo);
         ddTurbo = C.Add(new RDropdown(), 30);
         ddTurbo.Items.AddRange(Turbos.Select(t => t.Label));
@@ -168,7 +169,7 @@ public sealed class ProfilesForm : Form, IFitsHeight
         ddWindows.Items.AddRange(Overlays.Select(o => o.Label));
         ddWindows.SelectedIndexChanged += (_, _) => { if (!syncing) Edit(p => p.Windows = Overlays[ddWindows.SelectedIndex].Value); };
 
-        var G = gpuLayout = new UiLayout(gpuPanel, 380);
+        var G = gpuLayout = new UiLayout(gpuPanel, 380) { HeaderBars = false };
         (_, lblGpuClock, gpuInfo) = G.Header(Glyphs.Thermometer, "Max GPU clock", ProfileText.GpuHelp);
         lblGpuClock.ForeColor = Theme.ForeMain;
         sliderGpu = G.Slider(Presets.GpuMinMhz / 50, GpuNoCapStep, Theme.Gpu, 1);
@@ -196,6 +197,11 @@ public sealed class ProfilesForm : Form, IFitsHeight
         lblGpuLive.AutoEllipsis = true;
         cpuPanel.Size = gpuPanel.Size = new Size(C.Width, Math.Max(C.Y, G.Y));
         L.Y += cpuPanel.Height;
+        // What the last change did ("Saved and applied."), at the foot of the column, out of the way of the controls.
+        L.Space(4);
+        lblFeedback = L.Text("", Theme.ForeDim, 8.75f, 20);
+        lblFeedback.UseMnemonic = false;
+        lblFeedback.AutoEllipsis = true;
 
         // ---- Right: the fan curves, filling the height -------------------------------------------------------
         right = new Panel { BackColor = Theme.FormBack };

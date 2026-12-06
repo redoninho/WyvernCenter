@@ -21,10 +21,10 @@ public static partial class UpdateRelease
 
     public static string FolderZipName(string plainVersion) => $"WyvernCenter-{plainVersion}-folder.zip";
 
-    [GeneratedRegex(@"^v(\d{1,4})\.(\d{1,4})\.(\d{1,4})$")]
+    [GeneratedRegex(@"^v([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})\z")]
     private static partial Regex TagPattern();
 
-    [GeneratedRegex(@"^([0-9a-fA-F]{64})[ \t]+\*?(\S+)\s*$")]
+    [GeneratedRegex(@"^([0-9a-fA-F]{64})[ \t]+\*?(\S+)\s*\z")]
     private static partial Regex ShaLine();
 
     /// <summary>The release, or null when the answer isn't a normal published, signed release with all its files.</summary>

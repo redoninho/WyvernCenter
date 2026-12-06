@@ -83,8 +83,51 @@ public static class SecureStorage
         || (string.Equals(Path.GetDirectoryName(RunningDir), InstallDir, StringComparison.OrdinalIgnoreCase)
             && WyvernCenter.Core.Update.UpdateInstaller.IsVersionFolder(Path.GetFileName(RunningDir)));
 
+    /// <summary>
+    /// What starts the installed copy: the launcher (the install folder's WyvernCenter.exe) when this copy runs from a
+    /// version folder and the launcher is there; otherwise this exe itself.
+    /// </summary>
+    public static string StartPath
+    {
+        get
+        {
+            var launcher = WyvernCenter.Core.Update.UpdateInstaller.LauncherPath(InstallDir);
+            var inVersionFolder = RunningInstalled && !string.Equals(RunningDir, InstallDir, StringComparison.OrdinalIgnoreCase);
+            // The launcher is a couple of MB; a far bigger file there is still the pre-0.6 single exe (~147 MB), which
+            // must never be taken for it.
+            try { return inVersionFolder && File.Exists(launcher) && new FileInfo(launcher).Length < 20 * 1024 * 1024 ? launcher : Environment.ProcessPath!; }
+            catch (IOException) { return Environment.ProcessPath!; }
+        }
+    }
+
+    /// <summary>
+    /// This build's file list, read once when the process starts (null for a dev build or the single exe). Installing
+    /// checks every copied file against THIS copy of the list, not one re-read later: between start-up and "Run when
+    /// Windows starts" a program without admin rights could swap files in a download folder, and the list with them;
+    /// anything swapped after start-up then fails its hash and nothing is installed.
+    /// </summary>
+    private static byte[]? startupManifest;
+    private static bool startupManifestRead;
+
+    /// <summary>Reads the file list now. Called first thing in Main, before anything else runs.</summary>
+    public static void CaptureStartupManifest()
+    {
+        if (startupManifestRead) return;
+        startupManifestRead = true;
+        if (IsSingleFile) return;
+        try
+        {
+            var file = Path.Combine(RunningDir, WyvernCenter.Core.Update.AppManifest.FileName);
+            if (File.Exists(file) && new FileInfo(file).Length <= 1024 * 1024) startupManifest = File.ReadAllBytes(file);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
     /// <summary>A published folder build: it carries its signed-off file list (dev builds don't).</summary>
-    public static bool IsFolderBuild => !IsSingleFile && File.Exists(Path.Combine(RunningDir, WyvernCenter.Core.Update.AppManifest.FileName));
+    public static bool IsFolderBuild
+    {
+        get { CaptureStartupManifest(); return startupManifest is not null; }
+    }
 
     /// <summary>A build that can be installed and updated (the published folder, or the old single exe).</summary>
     public static bool IsPublished => IsSingleFile || IsFolderBuild;
@@ -98,6 +141,54 @@ public static class SecureStorage
     public static bool IsSingleFile => string.IsNullOrEmpty(typeof(SecureStorage).Assembly.Location);
 
     /// <summary>
+    /// Copies this folder build into its version folder in Program Files (exactly the files its start-up file list names,
+    /// each copy checked against it) and returns that folder. A folder of this version with the very same file list is
+    /// already this build: it is used as it is (it may be running).
+    /// </summary>
+    private static string InstallFolder()
+    {
+        var manifestBytes = startupManifest!; // as read at start-up, never re-read from the (user-writable) folder
+        var entries = WyvernCenter.Core.Update.AppManifest.Parse(System.Text.Encoding.UTF8.GetString(manifestBytes));
+        var version = WyvernCenter.Core.Update.UpdateRelease.ParseVersion(AppController.Version);
+        var dir = Path.Combine(InstallDir, WyvernCenter.Core.Update.UpdateInstaller.FolderName(version));
+        var installed = Path.Combine(dir, WyvernCenter.Core.Update.AppManifest.FileName);
+        if (File.Exists(installed) && File.ReadAllBytes(installed).AsSpan().SequenceEqual(manifestBytes)) return dir;
+        if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); // a half-finished attempt, or another build of this version
+        try { WyvernCenter.Core.Update.AppManifest.CopyVerified(RunningDir, dir, entries, manifestBytes); }
+        catch { try { Directory.Delete(dir, recursive: true); } catch { } throw; }
+        return dir;
+    }
+
+    /// <summary>
+    /// A folder build started from anywhere else (a download folder) copies itself to Program Files and carries on from
+    /// there: true when the installed copy was started and this one should exit. Why: a folder build loads its DLLs as
+    /// it needs them, all session long; from a folder a normal program can write to, any of them could be swapped for
+    /// another after the administrator prompt. From Program Files nothing can. (The single exe had no loose DLLs.)
+    /// When the copy can't be made, this copy just runs where it is, as before.
+    /// </summary>
+    public static bool ContinueFromProgramFiles(string[] args)
+    {
+        if (!IsFolderBuild || RunningInstalled) return false;
+        try
+        {
+            var dir = InstallFolder();
+            var psi = new System.Diagnostics.ProcessStartInfo(Path.Combine(dir, WyvernCenter.Core.Update.AppManifest.ExeName))
+            {
+                UseShellExecute = false,
+                WorkingDirectory = dir,
+            };
+            foreach (var a in args) psi.ArgumentList.Add(a);
+            WyvernCenter.Core.Update.UpdateInstaller.ScrubRuntimeSettings(psi);
+            System.Diagnostics.Process.Start(psi)?.Dispose();
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Copies this build into Program Files and returns the installed exe. A folder build goes to its own version folder
     /// (app-x.y.z), exactly the files its file list names, each checked against it; the old single exe is copied as
     /// before. Dev builds are refused: their folder is user-writable and full of unlisted DLLs, which an elevated logon
@@ -105,17 +196,13 @@ public static class SecureStorage
     /// </summary>
     public static string Install()
     {
-        if (RunningInstalled) return Environment.ProcessPath!;
+        if (RunningInstalled) return StartPath;
         if (IsFolderBuild)
         {
-            var manifestBytes = File.ReadAllBytes(Path.Combine(RunningDir, WyvernCenter.Core.Update.AppManifest.FileName));
-            var entries = WyvernCenter.Core.Update.AppManifest.Parse(System.Text.Encoding.UTF8.GetString(manifestBytes));
-            var version = WyvernCenter.Core.Update.UpdateRelease.ParseVersion(AppController.Version);
-            var dir = Path.Combine(InstallDir, WyvernCenter.Core.Update.UpdateInstaller.FolderName(version));
-            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); // a half-finished earlier attempt
-            try { WyvernCenter.Core.Update.AppManifest.CopyVerified(RunningDir, dir, entries, manifestBytes); }
-            catch { try { Directory.Delete(dir, recursive: true); } catch { } throw; }
-            return Path.Combine(dir, WyvernCenter.Core.Update.AppManifest.ExeName);
+            var dir = InstallFolder();
+            // The startup task gets the launcher's fixed path (it starts the newest version), so updates never move it.
+            return WyvernCenter.Core.Update.UpdateInstaller.InstallLauncher(InstallDir, dir)
+                   ?? Path.Combine(dir, WyvernCenter.Core.Update.AppManifest.ExeName);
         }
         var name = Path.GetFileName(Environment.ProcessPath!);
         var target = Path.Combine(InstallDir, name);

@@ -24,4 +24,9 @@
     <ProjectReference Include="..\..\src\WyvernCenter.Core\WyvernCenter.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The launcher's own logic (a .NET Framework exe): compiled into the tests from its source file. -->
+    <Compile Include="..\..\src\WyvernCenter.Launcher\LauncherPick.cs" Link="Launcher\LauncherPick.cs" />
+  </ItemGroup>
+
 </Project>

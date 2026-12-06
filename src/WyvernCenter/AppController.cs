@@ -21,7 +21,7 @@ public readonly record struct Sensors(int? CpuTemp, int? CpuFan, int? GpuTemp, i
 /// </summary>
 public sealed class AppController : ApplicationContext
 {
-    public const string Version = "0.5.9";
+    public const string Version = "0.6.0";
 
     public AppSettings Settings { get; }
     public EcController Ec { get; }
@@ -291,9 +291,17 @@ public sealed class AppController : ApplicationContext
         {
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                // The startup task follows this copy first, then the older copies it started can go.
+                // From a version folder: the launcher goes to its fixed place first, the startup task follows, then the
+                // older copies can go.
+                var launcherInPlace = false;
+                var inVersionFolder = SecureStorage.RunningInstalled && UpdateInstaller.IsVersionFolder(Path.GetFileName(SecureStorage.RunningDir));
+                // An older copy started while a newer one is installed changes nothing (launcher, task, folders).
+                if (inVersionFolder && UpdateInstaller.NewerVersionInstalled(SecureStorage.InstallDir, SecureStorage.RunningDir)) return;
+                if (inVersionFolder)
+                    try { launcherInPlace = UpdateInstaller.InstallLauncher(SecureStorage.InstallDir, SecureStorage.RunningDir) is not null; }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Append("launcher not installed: " + ex.Message); }
                 if (SecureStorage.RunningInstalled && StartupTask.FollowRunningCopy() is { } moved) log.Append(moved);
-                UpdateInstaller.CleanUp(SecureStorage.InstallDir, UpdateStaging, SecureStorage.RunningInstalled ? SecureStorage.RunningDir : null);
+                UpdateInstaller.CleanUp(SecureStorage.InstallDir, UpdateStaging, SecureStorage.RunningInstalled ? SecureStorage.RunningDir : null, launcherInPlace);
             });
             updateTimer.Tick += (_, _) => UpdateTick();
             updateTimer.Start();
@@ -399,12 +407,15 @@ public sealed class AppController : ApplicationContext
             // The new version goes in its own folder next to this one; the startup task moves to it.
             var running = SecureStorage.RunningInstalled ? SecureStorage.RunningDir : null;
             var target = await Task.Run(() => UpdateInstaller.Place(staged, SecureStorage.InstallDir, release.Version, running));
-            var taskMoved = await Task.Run(() => StartupTask.PointAt(target));
+            // With the launcher in place the startup task already starts "the newest version"; only a task that still
+            // names a version folder has to move.
+            var taskMoved = !File.Exists(UpdateInstaller.LauncherPath(SecureStorage.InstallDir)) && await Task.Run(() => StartupTask.PointAt(target));
             log.Append($"update: {Version} -> {version} installed at {target}" + (taskMoved ? " (startup task follows it)" : ""));
             try
             {
                 var psi = new System.Diagnostics.ProcessStartInfo(target) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(target)! };
                 psi.ArgumentList.Add("--after-update");
+                UpdateInstaller.ScrubRuntimeSettings(psi);
                 System.Diagnostics.Process.Start(psi)?.Dispose();
             }
             catch (Exception ex)
@@ -1330,6 +1341,7 @@ public sealed class AppController : ApplicationContext
         {
             var psi = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
             psi.ArgumentList.Add(Program.RestartedArg);
+            UpdateInstaller.ScrubRuntimeSettings(psi);
             System.Diagnostics.Process.Start(psi)?.Dispose();
         }
         catch (Exception ex)

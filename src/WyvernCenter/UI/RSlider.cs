@@ -54,8 +54,9 @@ public class RSlider : Control
 
     float Dpi => Theme.Px(this);
     float ThumbRadius => 8 * Dpi;
-    float TrackLeft => ThumbRadius + 2;
-    float TrackRight => Width - ThumbRadius - 2;
+    float ThumbWidth => ThumbRadius * 0.9f;
+    float TrackLeft => ThumbWidth / 2;
+    float TrackRight => Width - ThumbWidth / 2;
 
     float ValueToX(int v) => max == min ? TrackLeft : TrackLeft + (TrackRight - TrackLeft) * (v - min) / (float)(max - min);
 
@@ -76,10 +77,10 @@ public class RSlider : Control
         g.SmoothingMode = SmoothingMode.None;
         float cy = Height / 2f, x = ValueToX(value), t = Math.Max(2, 2 * Dpi);
         using (var b = new SolidBrush(Theme.Track))
-            g.FillRectangle(b, TrackLeft, cy - t / 2, TrackRight - TrackLeft, t);
+            g.FillRectangle(b, 0, cy - t / 2, Width, t);
         using (var b = new SolidBrush(Enabled ? Accent : Theme.BorderMain))
-            g.FillRectangle(b, TrackLeft, cy - t / 2, x - TrackLeft, t);
-        float w = ThumbRadius * 0.9f, h = ThumbRadius * 1.7f;
+            g.FillRectangle(b, 0, cy - t / 2, x, t);
+        float w = ThumbWidth, h = ThumbRadius * 1.7f;
         using (var fill = new SolidBrush(!Enabled ? Theme.BorderMain : Focused ? Theme.Lighten(Accent, 25) : Accent))
             g.FillRectangle(fill, x - w / 2, cy - h / 2, w, h);
     }

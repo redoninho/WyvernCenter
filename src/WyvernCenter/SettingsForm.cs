@@ -65,7 +65,7 @@ public sealed class SettingsForm : Form
             "Clicks pass through it. It shows over windowed and borderless games; true exclusive fullscreen hides it, so set the game to borderless. " +
             "FPS works for DirectX 9–12 games.");
         lblOverlayHotkey.ForeColor = Theme.ForeMain;
-        chkOverlay = L.Add(new CheckBox { Text = "Show overlay", ForeColor = Theme.ForeMain }, 26);
+        chkOverlay = L.Add(new RCheckBox { Text = "Show overlay", ForeColor = Theme.ForeMain }, 26);
         chkOverlay.CheckedChanged += (_, _) => { if (!syncing) app.ShowOverlay(chkOverlay.Checked); };
         lblOpacity = L.Text("", Theme.ForeMain, 9f, 20);
         var sliderOpacity = L.Slider(0, 90, Theme.Accent, 5);
@@ -97,7 +97,7 @@ public sealed class SettingsForm : Form
             L.Row(3, 24, i =>
             {
                 var line = lines[first + i];
-                var c = new CheckBox { Text = line.Name, ForeColor = Theme.ForeMain, Checked = line.Get() };
+                var c = new RCheckBox { Text = line.Name, ForeColor = Theme.ForeMain, Checked = line.Get() };
                 c.CheckedChanged += (_, _) => { line.Set(c.Checked); app.OverlaySettingsChanged(); };
                 return c;
             });
@@ -109,7 +109,7 @@ public sealed class SettingsForm : Form
         L.Space(4);
 
         L.Header(Glyphs.Power, "Startup");
-        chkStartup = L.Add(new CheckBox { Text = "Run Wyvern Center when Windows starts", ForeColor = Theme.ForeMain, Checked = StartupTask.IsEnabled() }, 28);
+        chkStartup = L.Add(new RCheckBox { Text = "Run Wyvern Center when Windows starts", ForeColor = Theme.ForeMain, Checked = StartupTask.IsEnabled() }, 28);
         chkStartup.CheckedChanged += (_, _) =>
         {
             if (syncing) return;
@@ -127,7 +127,7 @@ public sealed class SettingsForm : Form
             "is sent. Nothing installs on its own: you click Update. The download comes from the project's GitHub releases and " +
             "is used only if it matches the release's SHA-256 checksums; it then replaces the copy in Program Files and restarts.");
         lblUpdateVersion.Text = "v" + AppController.Version;
-        chkUpdates = L.Add(new CheckBox
+        chkUpdates = L.Add(new RCheckBox
         {
             Text = "Check for updates automatically",
             ForeColor = Theme.ForeMain,
@@ -168,7 +168,7 @@ public sealed class SettingsForm : Form
         L.Text($"{app.ModelName} · EC firmware {(app.FirmwareId == "" ? "unknown" : app.FirmwareId)}", Theme.ForeMain, 8.75f, 22).UseMnemonic = false;
         if (app.Support is ModelSupport.SameBoard or ModelSupport.Generic)
         {
-            var chkExperimental = L.Add(new CheckBox
+            var chkExperimental = L.Add(new RCheckBox
             {
                 Text = "Allow changes on this laptop (experimental)",
                 ForeColor = Theme.Warn,
@@ -194,7 +194,7 @@ public sealed class SettingsForm : Form
         }
         if (app.MsiServiceSwitchShown)
         {
-            var chkMsi = L.Add(new CheckBox
+            var chkMsi = L.Add(new RCheckBox
             {
                 Text = "Use MSI's Dragon Center service (battery charge limit)",
                 ForeColor = Theme.ForeMain,

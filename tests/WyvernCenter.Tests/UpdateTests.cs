@@ -299,6 +299,26 @@ public class UpdateDownloaderTests : IDisposable
     }
 
     [Fact]
+    public async Task Refuses_a_duplicate_standing_in_for_a_missing_file()
+    {
+        var files = Files();
+        var manifest = Manifest(files);
+        files[2] = files[1]; // native.dll missing, coreclr.dll twice: the count still matches
+        var (r, gh) = Release(FolderZip(files, manifest), SignFolder("v1.0.0", manifest));
+        Assert.Contains("twice", (await Refused(r, gh)).Message);
+    }
+
+    [Fact]
+    public async Task Refuses_a_second_file_list_standing_in_for_a_missing_file()
+    {
+        var files = Files();
+        var manifest = Manifest(files);
+        var zip = Zip(files.Take(2).Append((AppManifest.FileName, manifest)).Append(("wyverncenter.manifest", manifest)).ToArray());
+        var (r, gh) = Release(zip, SignFolder("v1.0.0", manifest));
+        await Refused(r, gh);
+    }
+
+    [Fact]
     public async Task Refuses_a_signed_list_with_a_path_outside_the_folder()
     {
         var files = Files();
@@ -338,8 +358,8 @@ public class UpdateDownloaderTests : IDisposable
         Assert.Equal("new", File.ReadAllText(exe));
         Assert.Throws<IOException>(() => UpdateInstaller.Place(staged, install, new Version(0, 6, 0), running)); // never over the running one
 
-        // The new copy starts: everything else of Wyvern's goes, the data stays.
-        UpdateInstaller.CleanUp(install, Path.Combine(dir, "staging"), Path.GetDirectoryName(exe));
+        // The new copy starts (a build without a launcher): everything else of Wyvern's goes, the data stays.
+        UpdateInstaller.CleanUp(install, Path.Combine(dir, "staging"), Path.GetDirectoryName(exe), launcherInPlace: false);
         Assert.True(File.Exists(exe));
         Assert.False(Directory.Exists(running));
         Assert.False(Directory.Exists(older));
@@ -347,6 +367,137 @@ public class UpdateDownloaderTests : IDisposable
         Assert.False(File.Exists(Path.Combine(install, "wpfgfx_cor3.dll")));
         Assert.True(File.Exists(Path.Combine(data, "settings.json")));
         Assert.False(Directory.Exists(Path.Combine(dir, "staging")));
+    }
+
+    [Fact]
+    public void The_launcher_takes_the_fixed_place_and_survives_clean_up()
+    {
+        var install = Path.Combine(dir, "install");
+        var version = Path.Combine(install, "app-0.6.0");
+        Directory.CreateDirectory(Path.Combine(version, "launcher"));
+        File.WriteAllText(Path.Combine(version, "WyvernCenter.exe"), "app");
+        File.WriteAllText(UpdateInstaller.LauncherIn(version), "launcher");
+        File.WriteAllText(Path.Combine(install, "WyvernCenter.exe"), "old single exe");
+        File.WriteAllText(Path.Combine(install, "wpfgfx_cor3.dll"), "old companion");
+
+        var launcher = UpdateInstaller.InstallLauncher(install, version);
+        Assert.Equal(Path.Combine(install, "WyvernCenter.exe"), launcher);
+        Assert.Equal("launcher", File.ReadAllText(launcher!));
+        Assert.Equal("old single exe", File.ReadAllText(Path.Combine(install, UpdateInstaller.OldName))); // renamed aside, not lost mid-way
+        Assert.Equal(launcher, UpdateInstaller.InstallLauncher(install, version));                          // already there: nothing to do
+
+        UpdateInstaller.CleanUp(install, Path.Combine(dir, "staging"), version, launcherInPlace: true);
+        Assert.Equal("launcher", File.ReadAllText(launcher!));
+        Assert.False(File.Exists(Path.Combine(install, UpdateInstaller.OldName)));
+        Assert.False(File.Exists(Path.Combine(install, "wpfgfx_cor3.dll")));
+        Assert.True(File.Exists(Path.Combine(version, "WyvernCenter.exe")));
+
+        // A version without a launcher leaves the fixed place alone.
+        var bare = Path.Combine(install, "app-0.5.9");
+        Directory.CreateDirectory(bare);
+        Assert.Null(UpdateInstaller.InstallLauncher(install, bare));
+    }
+
+    [Fact]
+    public void The_launcher_starts_the_newest_whole_version()
+    {
+        var install = Path.Combine(dir, "pick");
+        void Version(string name, bool exe = true, bool manifest = true)
+        {
+            var d = Path.Combine(install, name);
+            Directory.CreateDirectory(d);
+            if (exe) File.WriteAllText(Path.Combine(d, "WyvernCenter.exe"), "x");
+            if (manifest) File.WriteAllText(Path.Combine(d, "WyvernCenter.manifest"), "x");
+        }
+        Directory.CreateDirectory(install);
+        Assert.Null(WyvernCenter.Launcher.LauncherPick.NewestExe(install));
+        Version("app-0.6.0");
+        Version("app-0.10.0");                 // 0.10 is newer than 0.9 (numbers, not text)
+        Version("app-0.9.9");
+        Version("app-1.0.0", manifest: false); // half-copied: skipped
+        Version("app-2.0.0", exe: false);
+        Version("app-9.9.9-beta");             // not a version folder
+        Version("data");
+        Assert.Equal(Path.Combine(install, "app-0.10.0", "WyvernCenter.exe"), WyvernCenter.Launcher.LauncherPick.NewestExe(install));
+    }
+
+    [Theory]
+    [InlineData("--tray", "--tray")]
+    [InlineData("a b", "\"a b\"")]
+    [InlineData("", "\"\"")]
+    [InlineData("say \"hi\"", "\"say \\\"hi\\\"\"")]
+    [InlineData(@"C:\dir with space\", @"""C:\dir with space\\""")]
+    public void The_launcher_passes_arguments_through_intact(string arg, string quoted) =>
+        Assert.Equal(quoted, WyvernCenter.Launcher.LauncherPick.Quote(arg));
+
+    [Fact]
+    public void An_older_copy_started_by_hand_leaves_the_newer_one_alone()
+    {
+        var install = Path.Combine(dir, "older");
+        string Version(string name, bool whole = true)
+        {
+            var d = Path.Combine(install, name);
+            Directory.CreateDirectory(Path.Combine(d, "launcher"));
+            File.WriteAllText(Path.Combine(d, "WyvernCenter.exe"), name);
+            File.WriteAllText(UpdateInstaller.LauncherIn(d), "launcher of " + name);
+            if (whole) File.WriteAllText(Path.Combine(d, AppManifest.FileName), "x");
+            return d;
+        }
+        var old = Version("app-0.6.0");
+        var newer = Version("app-0.6.2");
+        Assert.True(UpdateInstaller.NewerVersionInstalled(install, old));
+        Assert.False(UpdateInstaller.NewerVersionInstalled(install, newer));
+        UpdateInstaller.CleanUp(install, Path.Combine(dir, "staging"), old);   // the old copy tidies nothing
+        Assert.True(Directory.Exists(newer));
+        UpdateInstaller.CleanUp(install, Path.Combine(dir, "staging"), newer); // the newest removes the older
+        Assert.False(Directory.Exists(old));
+        Assert.True(Directory.Exists(newer));
+
+        // A half-copied newer folder doesn't count as "newer installed".
+        var half = Version("app-0.7.0", whole: false);
+        Assert.False(UpdateInstaller.NewerVersionInstalled(install, newer));
+        UpdateInstaller.CleanUp(install, Path.Combine(dir, "staging"), newer);
+        Assert.True(Directory.Exists(half)); // never removes a higher version's folder
+    }
+
+    [Theory]
+    [InlineData("COR_PROFILER", true)]
+    [InlineData("cor_enable_profiling", true)]
+    [InlineData("CORECLR_PROFILER_PATH", true)]
+    [InlineData("DOTNET_STARTUP_HOOKS", true)]
+    [InlineData("COMPlus_gcServer", true)]
+    [InlineData("PATH", false)]
+    [InlineData("CORSAIR_HOME", false)]
+    [InlineData("USERPROFILE", false)]
+    public void Runtime_settings_are_stripped_before_starting_the_app(string name, bool stripped)
+    {
+        Assert.Equal(stripped, WyvernCenter.Launcher.LauncherPick.IsRuntimeSetting(name));
+        var env = new Dictionary<string, string> { [name] = "x", ["KEEP"] = "y" };
+        WyvernCenter.Launcher.LauncherPick.Scrub(env);
+        Assert.Equal(!stripped, env.ContainsKey(name));
+        Assert.True(env.ContainsKey("KEEP"));
+        // The app's own restarts strip the same names.
+        var psi = new System.Diagnostics.ProcessStartInfo("x");
+        psi.Environment[name] = "x";
+        UpdateInstaller.ScrubRuntimeSettings(psi);
+        Assert.Equal(!stripped, psi.Environment.ContainsKey(name));
+    }
+
+    [Theory]
+    [InlineData("app-0.6.0", true)]
+    [InlineData("app-12.345.6789", true)]
+    [InlineData("app-0.6", false)]
+    [InlineData("app-0.6.0.1", false)]
+    [InlineData("app-0.6.00000", false)]
+    [InlineData("app-0.6.x", false)]
+    [InlineData("app-٠.٦.٠", false)] // other scripts' digits
+    [InlineData("App-0.6.0", false)]
+    [InlineData("app-0.6.0\n", false)]
+    public void Version_folder_names_are_exact(string name, bool ok)
+    {
+        Assert.Equal(ok, UpdateInstaller.IsVersionFolder(name));
+        Assert.Equal(ok, UpdateInstaller.FolderVersion(name) is not null);
+        Assert.Equal(ok, WyvernCenter.Launcher.LauncherPick.ParseFolder(name) is not null);
     }
 
     [Fact]

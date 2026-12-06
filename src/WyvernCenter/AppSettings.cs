@@ -180,21 +180,22 @@ public static class StartupTask
         var (code, xml) = SchtasksOutput("/Query", "/TN", TaskName, "/XML");
         if (code != 0 || !StartupTaskXml.NeedsRepair(xml)) return null;
         // Only ever point the elevated task at the installed copy in Program Files.
-        var exe = SecureStorage.RunningInstalled ? Environment.ProcessPath! : Path.Combine(SecureStorage.InstallDir, "WyvernCenter.exe");
+        var exe = SecureStorage.RunningInstalled ? SecureStorage.StartPath : Path.Combine(SecureStorage.InstallDir, "WyvernCenter.exe");
         if (!xml.Contains(exe, StringComparison.OrdinalIgnoreCase) || !File.Exists(exe)) return null;
         return Create(exe) ? "startup task rebuilt (starts on battery, no time limit)" : "startup task could not be rebuilt";
     }
 
     /// <summary>
-    /// When the installed copy runs from a version folder and the startup task still starts another copy (the old single
-    /// exe, or the version before an update), points the task at this one. Returns a message for the log, or null.
+    /// When the installed copy runs from a version folder and the startup task starts something else (a version folder's
+    /// exe from before the launcher existed), points the task at the launcher, or at this exe when there is no launcher.
+    /// Returns a message for the log, or null.
     /// </summary>
     public static string? FollowRunningCopy()
     {
         if (!SecureStorage.RunningInstalled) return null;
         var (code, xml) = SchtasksOutput("/Query", "/TN", TaskName, "/XML");
-        var exe = Environment.ProcessPath!;
-        if (code != 0 || xml.Contains(exe, StringComparison.OrdinalIgnoreCase)) return null;
+        var exe = SecureStorage.StartPath;
+        if (code != 0 || xml.Contains("\"" + exe + "\"", StringComparison.OrdinalIgnoreCase)) return null;
         return Create(exe) ? "startup task now starts " + exe : "startup task could not be pointed at " + exe;
     }
 

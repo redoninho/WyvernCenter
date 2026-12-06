@@ -61,6 +61,8 @@ public sealed class UiLayout
         title.Width = Math.Min(title.Width, w + S(2));
         host.Controls.Add(icon);
         icon.BringToFront();
+        // The "?" stays right after the title when the title's text (and so its width) changes.
+        title.SizeChanged += (_, _) => icon.Left = title.Right + S(2);
         Tips.SetToolTip(icon, TextWrap.Lines(text));
         icon.MouseEnter += (_, _) => icon.ForeColor = Theme.ForeMain;
         icon.MouseLeave += (_, _) => icon.ForeColor = Theme.ForeDim;
@@ -114,11 +116,13 @@ public sealed class UiLayout
             int edge = right.Right;
             int w = string.IsNullOrEmpty(right.Text) ? 0 : TextRenderer.MeasureText(right.Text, right.Font).Width + S(4);
             right.SetBounds(edge - w, right.Top, w, right.Height);
-            title.Width = Math.Max(S(40), right.Left - title.Left - S(6));
+            // The title is as wide as its own text (never stretched over the "?" that may follow it), up to the right text.
+            int own = TextRenderer.MeasureText(title.Text, title.Font).Width + S(2);
+            title.Width = Math.Max(S(40), Math.Min(own, right.Left - title.Left - S(6)));
         }
         right.TextChanged += (_, _) => Fit();
+        title.TextChanged += (_, _) => Fit();
         Fit();
-        right.Resize += (_, _) => { if (right.Width > 0 && right.Text.Length > 0) title.Width = Math.Max(S(40), right.Left - title.Left - S(6)); };
         Y += S(32);
         return (title, right);
     }

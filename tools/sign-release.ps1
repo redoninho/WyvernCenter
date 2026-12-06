@@ -15,6 +15,8 @@
 param([Parameter(Mandatory = $true)][ValidatePattern('^v\d+\.\d+\.\d+$')][string]$Tag)
 
 $ErrorActionPreference = 'Stop'
+# Exactly "v" and ASCII digits (the parameter check above is case-insensitive and accepts other scripts' digits).
+if ($Tag -cnotmatch '^v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$') { throw "Not a release tag: $Tag" }
 Add-Type -AssemblyName System.Security
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $repo = 'redoninho/WyvernCenter'
@@ -86,18 +88,24 @@ try {
         $listed = @{}
         foreach ($line in ([Text.Encoding]::UTF8.GetString($manifestBytes) -split "`n")) {
             if ($line -eq '') { continue }
-            if ($line -notmatch '^([0-9a-f]{64})  (\S(?:.*\S)?)$') { throw "Odd line in the file list: $line" }
+            if ($line -cnotmatch '^([0-9a-f]{64})  (\S(?:.*\S)?)$') { throw "Odd line in the file list: $line" }
             if ($Matches[2] -match '(^|/)\.\.?(/|$)|^/|:|\\') { throw "Unsafe path in the file list: $($Matches[2])" }
             if ($listed.ContainsKey($Matches[2])) { throw "Listed twice: $($Matches[2])" }
             $listed[$Matches[2]] = $Matches[1]
         }
         if (-not $listed.ContainsKey('WyvernCenter.exe')) { throw 'The file list has no WyvernCenter.exe.' }
-        $files = @($archive.Entries | Where-Object { -not ($_.FullName.EndsWith('/') -and $_.Length -eq 0) -and $_.FullName -ne 'WyvernCenter.manifest' })
+        $all = @($archive.Entries | Where-Object { -not ($_.FullName.EndsWith('/') -and $_.Length -eq 0) })
+        $seen = @{}   # case-insensitive, like Windows: each name once (a duplicate could stand in for a missing file)
+        foreach ($e in $all) { if ($seen.ContainsKey($e.FullName)) { throw "The zip holds $($e.FullName) twice." }; $seen[$e.FullName] = $true }
+        $files = @($all | Where-Object { $_.FullName -ne 'WyvernCenter.manifest' })
         if ($files.Count -ne $listed.Count) { throw "The zip holds $($files.Count) files but the list names $($listed.Count)." }
         foreach ($e in $files) {
             if (-not $listed.ContainsKey($e.FullName)) { throw "Not in the file list: $($e.FullName)" }
-            if ((Get-EntrySha $e) -ne $listed[$e.FullName]) { throw "$($e.FullName) doesn't match the file list." }
+            if ((Get-EntrySha $e) -cne $listed[$e.FullName]) { throw "$($e.FullName) doesn't match the file list." }
+            # The exact spelling too (the hashtable finds names whatever their case; the app compares them exactly).
+            if (@($listed.Keys | Where-Object { $_ -ceq $e.FullName }).Count -ne 1) { throw "$($e.FullName) is spelled differently in the file list." }
         }
+        foreach ($p in $listed.Keys) { if (-not $seen.ContainsKey($p)) { throw "The zip is missing $p." } }
         $exe = Join-Path $work 'folder-WyvernCenter.exe'
         [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry('WyvernCenter.exe'), $exe)
         Assert-Version $exe $version
@@ -109,7 +117,7 @@ try {
     # ---- The old single exe (0.5.x updaters) ------------------------------------------------------------------------
     $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $work $legacyName))
     try {
-        if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -ne 'WyvernCenter.exe') { throw 'The single-exe zip should hold only WyvernCenter.exe.' }
+        if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -cne 'WyvernCenter.exe') { throw 'The single-exe zip should hold only WyvernCenter.exe.' }
         $legacyExe = Join-Path $work 'WyvernCenter.exe'
         [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.Entries[0], $legacyExe)
     } finally { $archive.Dispose() }

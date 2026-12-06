@@ -18,6 +18,9 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        SecureStorage.CaptureStartupManifest(); // first: the file list as it is before anything could be swapped
+        // A published folder build run from a download folder moves itself to Program Files and continues there.
+        if (SecureStorage.ContinueFromProgramFiles(args)) return;
         SecureStorage.PrepareDataDir();
 #if DEBUG
         if (Demo.On)

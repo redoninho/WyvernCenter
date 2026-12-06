@@ -4,17 +4,27 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
-  id-token: write      # build attestation
-  attestations: write
+# Nothing by default: each job asks for exactly what it needs.
+permissions: {}
 
 jobs:
+  # This job can vouch for a build (id-token + attestations) and publish the release, so only GitHub's own actions run
+  # in it, each pinned to an exact commit, and the release is made with GitHub's own CLI: no third-party action.
   release:
     runs-on: windows-latest
+    permissions:
+      contents: write      # create the release
+      id-token: write      # build attestation
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}   # read from the environment in scripts, never pasted into them
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - name: Check the tag
+        shell: pwsh
+        run: |
+          if ($env:TAG -cnotmatch '^v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$') { throw "Not a release tag: $env:TAG" }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: 8.0.x
       - name: Test
@@ -25,27 +35,31 @@ jobs:
       - name: Zip and checksum
         shell: pwsh
         run: |
-          $v = "${{ github.ref_name }}".TrimStart('v')
+          $v = $env:TAG.TrimStart('v')
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          New-Item -ItemType Directory release | Out-Null
           # The folder build: what new installs and 0.6+ updaters use (files at the zip's root, '/' separators).
-          $folderZip = "dist\WyvernCenter-$v-folder.zip"
+          $folderZip = "release\WyvernCenter-$v-folder.zip"
           [IO.Compression.ZipFile]::CreateFromDirectory("$PWD\dist\WyvernCenter", "$PWD\$folderZip", [IO.Compression.CompressionLevel]::Optimal, $false)
           # The old single exe, under the name 0.5.x updaters look for.
-          $legacyZip = "dist\WyvernCenter-$v.zip"
-          Copy-Item dist\legacy\WyvernCenter.exe dist\WyvernCenter.exe
-          Compress-Archive -Path dist\WyvernCenter.exe -DestinationPath $legacyZip -CompressionLevel Optimal
-          foreach ($f in @($folderZip, $legacyZip, "dist\WyvernCenter.exe")) {
+          $legacyZip = "release\WyvernCenter-$v.zip"
+          Copy-Item dist\legacy\WyvernCenter.exe release\WyvernCenter.exe
+          Compress-Archive -Path release\WyvernCenter.exe -DestinationPath $legacyZip -CompressionLevel Optimal
+          foreach ($f in @($folderZip, $legacyZip, "release\WyvernCenter.exe")) {
             (Get-FileHash $f -Algorithm SHA256).Hash.ToLower() + "  " + (Split-Path $f -Leaf) | Out-File -Encoding ascii "$f.sha256"
           }
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: |
-            dist/WyvernCenter.exe
-            dist/WyvernCenter-*.zip
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/WyvernCenter-*.zip
-            dist/WyvernCenter-*.zip.sha256
-            dist/WyvernCenter.exe.sha256
-          generate_release_notes: true
+            release/WyvernCenter.exe
+            release/WyvernCenter-*.zip
+      - name: Publish the release
+        # GitHub's own CLI (already on the runner) instead of a third-party action; this step alone may write the release.
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $files = @(Get-ChildItem release\WyvernCenter-*.zip, release\WyvernCenter-*.zip.sha256, release\WyvernCenter.exe.sha256 | ForEach-Object FullName)
+          gh release create $env:TAG @files --repo $env:GITHUB_REPOSITORY --title $env:TAG --generate-notes --verify-tag
+          if ($LASTEXITCODE -ne 0) { throw 'Creating the release failed.' }

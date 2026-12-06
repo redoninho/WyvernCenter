@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The permanent launcher: %ProgramFiles%\Wyvern Center\WyvernCenter.exe. Each version of Wyvern Center lives in its own
+    folder (app-x.y.z) so an update can sit next to the running copy; this small exe stays at one fixed path and starts the
+    newest version, so the startup task, taskbar pins and shortcuts survive every update.
+
+    It is compiled to native code (NativeAOT), on purpose: a native exe has no .NET runtime in it, so the per-user
+    environment variables that make a .NET runtime load a DLL (COR_PROFILER, CORECLR_PROFILER, DOTNET_STARTUP_HOOKS...)
+    do nothing to it. It removes those variables before starting Wyvern Center, so the copy the elevated logon task
+    starts can't be made to load a DLL a non-admin program chose. Publishing it needs the C++ build tools
+    ("Desktop development with C++"); GitHub's Windows runners have them.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>WyvernCenter</AssemblyName>
+    <RootNamespace>WyvernCenter.Launcher</RootNamespace>
+    <Product>Wyvern Center</Product>
+    <AssemblyTitle>Wyvern Center</AssemblyTitle>
+    <Company>Wyvern Center</Company>
+    <!-- Its own version: it changes rarely. -->
+    <Version>1.0.0</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\WyvernCenter\Assets\app.ico</ApplicationIcon>
+    <DebugType>none</DebugType>
+
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <StackTraceSupport>false</StackTraceSupport>
+    <DebuggerSupport>false</DebuggerSupport>
+    <EventSourceSupport>false</EventSourceSupport>
+    <!-- Belt and braces for a non-AOT (dev) build of this project. -->
+    <StartupHookSupport>false</StartupHookSupport>
+  </PropertyGroup>
+
+</Project>

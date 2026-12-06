@@ -110,8 +110,13 @@ Non-MSI laptops aren't supported.
    The exe isn't code-signed yet, so SmartScreen asks first: **More info → Run anyway**.
    (`WyvernCenter-<version>.zip`, the single exe, is only there so copies older than 0.6 can update.)
 2. Run `WyvernCenter.exe` from the unzipped folder and accept the administrator prompt; firmware access needs admin rights.
-3. Optional: **Settings → Startup**. This copies Wyvern Center to `C:\Program Files\Wyvern Centerpp-<version>` and starts
-   it at logon, without a UAC prompt.
+   It copies itself to `C:\Program Files\Wyvern Center\app-<version>` (every file checked against its file list) and
+   carries on from there, so nothing it loads later comes from a folder other programs can write to. The unzipped
+   folder can be deleted afterwards.
+3. Optional: **Settings → Startup** starts it at logon, without a UAC prompt. `C:\Program Files\Wyvern Center\WyvernCenter.exe` is a small launcher that starts the
+   newest installed version: pin or shortcut that one, it stays put across updates. It is native code and removes the
+   per-user .NET runtime settings (profiler DLLs, start-up hooks) before starting Wyvern Center, so the elevated copy
+   started at logon can't be made to load a DLL another program chose.
 
 Why a folder, not one exe (from 0.6): the .NET runtime files keep Microsoft's own signatures, which Microsoft Defender
 trusts. Packed into a single exe they lost them, so Defender scanned all ~147 MB at every start and Wyvern was slow to

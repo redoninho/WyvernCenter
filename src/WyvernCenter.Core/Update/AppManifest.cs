@@ -21,10 +21,10 @@ public static partial class AppManifest
     /// <summary>Most files a release may hold (the real folder has ~245).</summary>
     public const int MaxFiles = 2000;
 
-    [GeneratedRegex(@"^([0-9a-f]{64})  (\S(?:.*\S)?)$")]
+    [GeneratedRegex(@"^([0-9a-f]{64})  (\S(?:.*\S)?)\z")]
     private static partial Regex Line();
 
-    [GeneratedRegex(@"^[A-Za-z0-9._+\- ]+$")]
+    [GeneratedRegex(@"^[A-Za-z0-9._+\- ]+\z")]
     private static partial Regex Segment();
 
     public sealed record Entry(string Path, string Sha256);
