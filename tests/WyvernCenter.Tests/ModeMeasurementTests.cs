@@ -16,7 +16,7 @@ public class ModeMeasurementTests
     private static MeasureEvent Feed(ModeMeasurement m, int from, Func<int, double> wattsAt, double mhz)
     {
         var last = MeasureEvent.None;
-        for (var t = from; t <= from + ModeMeasurement.TestPhaseSeconds && last == MeasureEvent.None; t++)
+        for (var t = from; t <= from + ModeMeasurement.CurrentPhaseSeconds && last == MeasureEvent.None; t++)
             last = m.Sample(S(wattsAt(t - from), mhz), T0.AddSeconds(t), failsafe: false);
         return last;
     }
@@ -29,10 +29,10 @@ public class ModeMeasurementTests
         Assert.Equal(new LoadReading(35, 3800, 70), m.Before);
 
         // Samples while the level is being switched don't count toward either phase.
-        Assert.Equal(MeasureEvent.None, m.Sample(S(99, 9999), T0.AddSeconds(16), false));
-        m.Switched(T0.AddSeconds(17));
+        Assert.Equal(MeasureEvent.None, m.Sample(S(99, 9999), T0.AddSeconds(61), false));
+        m.Switched(T0.AddSeconds(62));
         Assert.Equal(2, m.Phase);
-        Assert.Equal(MeasureEvent.Finished, Feed(m, 17, 15, 2400));
+        Assert.Equal(MeasureEvent.Finished, Feed(m, 62, 15, 2400));
         Assert.Equal(new LoadReading(15, 2400, 70), m.After);
         Assert.Equal(3, m.Phase);
     }
@@ -47,7 +47,6 @@ public class ModeMeasurementTests
         Assert.Equal(MeasureEvent.Finished, Feed(m, 16, s => s < 18 ? 50 : 20, 4200));
         Assert.Equal(20, m.After!.Watts);
         Assert.Equal(StepAnswer.Yes, ModeMeasurement.Verdict(m.Before, m.After, "Normal", "Super Battery").Answer);
-        Assert.Equal(ModeMeasurement.TestPhaseSeconds, ModeMeasurement.CurrentPhaseSeconds * 2);
     }
 
     [Fact]
@@ -58,7 +57,7 @@ public class ModeMeasurementTests
         m.Switched(T0.AddSeconds(16));
         Feed(m, 16, s => s < 18 ? 50 : 20, 4200);
         var trace = m.Trace("Normal", "Super Battery");
-        Assert.Equal("Normal 53 · 53 · 53 W; Super Battery 50 · 50 · 50 · 38 · 20 · 20 W (every 5 s)", trace);
+        Assert.Equal("Normal 53 · 53 · 53 · 53 · 53 · 53 · 53 · 53 · 53 · 53 · 53 · 53 W; Super Battery 50 · 50 · 50 · 38 · 20 · 20 W (every 5 s)", trace);
     }
 
     [Fact]
@@ -105,7 +104,7 @@ public class ModeMeasurementTests
         Assert.Equal(StepAnswer.Yes, ModeMeasurement.Verdict(new(35, 3800, 90), new(15, 2400, 70), "Normal", "Super Battery").Answer);
         Assert.Equal(StepAnswer.Yes, ModeMeasurement.Verdict(new(null, 3800, 90), new(null, 3000, 70), "Normal", "Super Battery").Answer);
         var (answer, summary) = ModeMeasurement.Verdict(new(30, 3000, 80), new(29, 2950, 80), "Normal", "Super Battery");
-        Assert.Equal(StepAnswer.No, answer);
+        Assert.Equal(StepAnswer.Skipped, answer); // the level was set and read back: no difference is not "doesn't work"
         Assert.Contains("Normal 30 W, 3.0 GHz, max 80 °C → Super Battery 29 W", summary);
     }
 

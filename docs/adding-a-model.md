@@ -1,8 +1,9 @@
 # Adding a laptop model
 
-Wyvern Center gives full control only when it has a **model profile** for that exact EC firmware. Other MSI laptops are
-read-only unless their owner turns on experimental mode, which uses the same board's profile or the cautious generic
-one. A profile is a JSON file in [`src/WyvernCenter.Core/Profiles/`](../src/WyvernCenter.Core/Profiles/) that lists:
+Wyvern Center works on every MSI laptop whose firmware interface it knows. A **model profile** for the exact EC firmware
+makes a laptop "supported": its settings have been seen working there. Without one, Wyvern uses the same board's profile
+or the general one, and checks each current value before it writes. A profile is a JSON file in
+[`src/WyvernCenter.Core/Profiles/`](../src/WyvernCenter.Core/Profiles/) that lists:
 - every setting Wyvern Center may touch;
 - where each setting lives;
 - which values it may take;
@@ -10,12 +11,12 @@ one. A profile is a JSON file in [`src/WyvernCenter.Core/Profiles/`](../src/Wyve
 
 ## If you own the laptop
 
-1. Install Wyvern Center and run it as administrator. On an unknown model it starts read-only.
-2. Click **Set up this laptop** in the main window and follow it; on the last page click **Send report…**
-   (or use **Settings → This laptop → Send support report**). It opens a new email to info@noptic.net with the report
+1. Install Wyvern Center and run it as administrator. The first start calibrates itself.
+2. Click **Send the result to us** there, or run **Settings → This laptop → Check my laptop** (more detail) and click
+   **Send report…** on its last page. It opens a new email to info@noptic.net with the report
    ready to paste, or the GitHub form. **Open folder** shows the two files it is made of:
-   - `report.md`: the model, BIOS and EC firmware version, and every value the firmware's `SCM0` interface reports.
-     Battery blocks are left out because they can contain serial numbers.
+   - `report.md`: Wyvern's own conclusions, the model, BIOS and EC firmware version, what the check found, and every
+     value the firmware interface reports. Battery data is left out because it can contain serial numbers.
    - `dsdt.aml`: the laptop's ACPI DSDT table. It maps each `SCM0` value to an EC register.
 3. If you saved it by hand: open a **Support my laptop** issue, paste `report.md` and attach `dsdt.aml`.
 4. If you can, also write down what MSI Center's modes change. Switch each mode in MSI Center with Wyvern Center's Monitor
@@ -126,5 +127,14 @@ The fields:
   2. Edit a fan curve.
   3. Toggle each control, then use **Restore original settings**.
   4. Confirm the values in MSI Center or with `MsiProbe dump` match what you expected.
+
+### Adding a received report as a test
+
+Every report ends with a data block, from the line starting `WYVERN-DATA` to `WYVERN-END`. Save just that block, as it
+arrived (email quote marks and changed spaces don't matter), as
+`tests/WyvernCenter.Tests/ReceivedReports/<firmware version>.txt` and run `dotnet test`. `ReceivedReportTests` rebuilds the
+laptop from it and runs the overheating protection, every preset and Restore against the report's own profile and the
+generic one: a refused write or a byte that doesn't come back fails the test, which is the bug to fix. A cut-off or
+changed block fails with that reason; then ask for the report again. The block has no name or contact details: don't add any.
 
 Open a pull request with the JSON, a short note on how each verified setting was checked, and the `report.md`.

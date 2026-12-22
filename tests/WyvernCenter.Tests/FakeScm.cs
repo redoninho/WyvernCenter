@@ -41,8 +41,12 @@ public sealed class FakeScm : IScmTransport
         return _values[c][index];
     }
 
+    /// <summary>This many more writes throw, then they work again (a passing WMI error).</summary>
+    public int FailWrites { get; set; }
+
     public void Write(ScmClass c, int index, int value)
     {
+        if (FailWrites > 0) { FailWrites--; throw new InvalidOperationException("WMI write failed"); }
         if (ThrowOnWrite) throw new InvalidOperationException("WMI write failed");
         if (FailAfterWrites is int left)
         {

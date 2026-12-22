@@ -4,10 +4,10 @@ using WyvernCenter.Core.Safety;
 namespace WyvernCenter.Core.Verify;
 
 /// <summary>
-/// Readings: live values to judge. Observe: press a key, Wyvern watches. Change: Wyvern changes it, then puts it back.
+/// Readings: live values, judged by Wyvern. Change: Wyvern changes it, then puts it back.
 /// Measure: Wyvern changes it under CPU load and compares power and clock itself (see <see cref="ModeMeasurement"/>).
 /// </summary>
-public enum StepKind { Readings, Observe, Change, Measure }
+public enum StepKind { Readings, Change, Measure }
 
 public enum StepAnswer { Unanswered, Yes, No, Skipped }
 
@@ -16,11 +16,11 @@ public enum StepAnswer { Unanswered, Yes, No, Skipped }
 public sealed record VerifyStep(string Id, StepKind Kind, string Title, string Instruction, string Question, string? Setting, bool Optional = false);
 
 /// <param name="Notes">What Wyvern saw itself (values before / during / after, read-backs).</param>
-/// <param name="Accepted">The MSI level was changed and read back, also where its effect couldn't be measured.</param>
+/// <param name="Accepted">The change was made and read back, whatever could be seen of its effect.</param>
 public sealed record VerifyResult(string Id, string Title, StepAnswer Answer, string Notes, bool Accepted = false);
 
 /// <summary>
-/// The steps of "Verify my laptop" for this laptop: only what its profile can read (or the wizard may change). The
+/// The steps of "Check my laptop" for this laptop: only what its profile can read (or the wizard may change). The
 /// readings come first and change nothing; the change steps each change one setting briefly and put it back.
 /// </summary>
 public static class VerifyPlan
@@ -28,15 +28,6 @@ public static class VerifyPlan
     public const string MaxCooling = "maxCooling";
     /// <summary>Where a report can be posted instead of emailed (the "Support my laptop" form).</summary>
     public const string ReportIssueUrl = "https://github.com/redoninho/WyvernCenter/issues/new?template=new-model.yml";
-
-    /// <summary>
-    /// Whether the check showed Wyvern can change settings here: a change the owner or the measurement confirmed, or an
-    /// MSI level that was written and read back. The second matters on a laptop too hot to measure under load and
-    /// without a plain keyboard light: nothing else could ever confirm it.
-    /// </summary>
-    public static bool ProvesControl(IReadOnlyList<VerifyStep> steps, IReadOnlyList<VerifyResult> results) =>
-        results.Any(r => r.Accepted || (r.Answer == StepAnswer.Yes
-            && steps.FirstOrDefault(s => s.Id == r.Id)?.Kind is StepKind.Change or StepKind.Measure));
 
     /// <summary>
     /// The readings step asks this instead when a fan that should be turning keeps reading 0 RPM: only the owner can tell
@@ -60,64 +51,91 @@ public static class VerifyPlan
         "eco" => "Super Battery",
         "comfort" => "Normal",
         "turbo" => "Extreme",
-        null => "this level",
+        null => "your current level", // none active yet, or one Wyvern has no name for
         _ => char.ToUpperInvariant(valueName[0]) + valueName[1..],
     };
 
-    private const string KbdSkip = "Skip if your keyboard has no backlight, or has RGB lighting (that's run by its own chip, not the firmware).";
-
     /// <param name="fits">False for a setting whose byte clearly isn't that setting here: it gets no steps.</param>
-    public static IReadOnlyList<VerifyStep> For(EcController ec, bool maxCoolingAvailable, Func<string, bool>? fits = null)
+    /// <param name="writable">False where nothing may be written (a firmware interface Wyvern hasn't checked): readings only.</param>
+    public static IReadOnlyList<VerifyStep> For(EcController ec, bool maxCoolingAvailable, Func<string, bool>? fits = null, bool writable = true)
     {
         var steps = new List<VerifyStep>
         {
             new("sensors", StepKind.Readings, "Temperatures and fans",
                 "These are the temperatures and fan speeds Wyvern Center reads from the laptop. The GPU shows – while it's " +
-                "asleep, which is normal on laptops that switch between graphics chips.",
-                "Do they look right? Temperatures roughly 30–100 °C, and the fans speed up when the laptop is busy.", null),
+                "asleep, which is normal on laptops that switch between graphics chips.", "", null),
         };
-        bool Readable(string s) => ec.IsReadable(s);
-        bool Testable(string s) => ec.IsTestable(s) && ec.IsReadable(s);
+        bool Testable(string s) => writable && ec.IsTestable(s) && ec.IsReadable(s);
 
-        var keyboard = fits?.Invoke("kbdBacklight") ?? true;
-        if (keyboard && Readable("kbdBacklight"))
-            steps.Add(new("kbdKey", StepKind.Observe, "Keyboard light key",
-                "Press your keyboard backlight key a few times (often Fn + F8, F9 or F10; on some, Fn + Page Up / Page Down). " + KbdSkip,
-                "Did the keyboard light itself change? (Wyvern notes its own number.)", "kbdBacklight", Optional: true));
-        if (Readable("coolerBoost"))
-            steps.Add(new("boostKey", StepKind.Observe, "Cooler Boost button",
-                "If your laptop has a Cooler Boost button or key, press it, wait for the fans, then press it again. Skip if it hasn't.",
-                "Did Wyvern show Cooler Boost turning on and off with the fans?", "coolerBoost", Optional: true));
-
-        if (keyboard && Testable("kbdBacklight"))
-            steps.Add(new("kbdChange", StepKind.Change, "Keyboard light (test)",
-                "Wyvern will change the keyboard light level, then put it back. " + KbdSkip,
-                "Did the keyboard light change when Wyvern changed it?", "kbdBacklight", Optional: true));
+        if ((fits?.Invoke("kbdBacklight") ?? true) && Testable("kbdBacklight"))
+            steps.Add(new("kbdChange", StepKind.Change, "Keyboard light",
+                "Look at your keyboard: Wyvern changes its light, then puts it back when you answer.",
+                "Did the keyboard light change?", "kbdBacklight", Optional: true));
         if (Testable("shiftMode"))
-            steps.Add(new("modeMeasure", StepKind.Measure, "MSI level (measured)",
-                "The MSI level (Super Battery, Normal, Extreme; MSI Center calls them its modes) sets the firmware's power " +
-                $"limits, so it only shows under load. Wyvern runs the CPU at full load for {ModeMeasurement.CurrentPhaseSeconds} s in your " +
-                $"current level, then {ModeMeasurement.TestPhaseSeconds} s in another, and puts your level back. " +
-                "Too hot? It tries a lighter load.",
-                "Nothing to judge: Wyvern measures it. Click Run it.", "shiftMode"));
-        // Fan curves need no step of their own: 0-150 on every laptop (MSI's own range), custom-curve mode 0x8D on WMI
-        // v1 (MSI's value) and 0x4D on WMI v2 (seen working on both testers' laptops), and Wyvern watches in normal use
-        // whether the firmware follows them (Features.FanObserver; the findings go into the report).
+            steps.Add(new("modeMeasure", StepKind.Measure, "Performance level",
+                "The level (Super Battery, Normal, Extreme) sets how much power the CPU may use, so it only shows under load. Wyvern " +
+                $"keeps the CPU busy for {ModeMeasurement.CurrentPhaseSeconds} s in your current level, then {ModeMeasurement.TestPhaseSeconds} s " +
+                "in another, and puts your level back. Too hot? It tries a lighter load.", "", "shiftMode"));
+        // Fan curves need no step of their own: the first-start calibration measures them (Calibration), and Wyvern
+        // watches in normal use whether the firmware follows them (Features.FanObserver).
         if (Testable("coolerBoost"))
-            steps.Add(new("boostChange", StepKind.Change, "Cooler Boost (test)",
-                "Wyvern will turn Cooler Boost on for a few seconds, then off again. The fans get loud.",
-                "Did the fans go to full speed?", "coolerBoost"));
-        else if (maxCoolingAvailable)
-            steps.Add(new("maxCoolingChange", StepKind.Change, "Max Cooling (test)",
-                "Wyvern will set both fans to full speed for a few seconds, then put your fans back. The fans get loud.",
-                "Did the fans go to full speed?", MaxCooling));
+            steps.Add(new("boostChange", StepKind.Change, "Cooler Boost",
+                "Wyvern turns Cooler Boost on for a few seconds and watches the fan speed. The fans get loud.",
+                FansLouder, "coolerBoost"));
+        else if (writable && maxCoolingAvailable)
+            steps.Add(new("maxCoolingChange", StepKind.Change, "Max Cooling",
+                "Wyvern sets the fans to full speed for a few seconds and watches the fan speed. The fans get loud.",
+                FansLouder, MaxCooling));
         if (Testable("chargeLimit"))
-            steps.Add(new("chargeChange", StepKind.Change, "Battery charge limit (test)",
-                "Wyvern will set the charge limit to a different value, then put it back.",
-                "If the battery is above the new limit, does Windows' battery icon say \"not charging\"? Skip if you can't tell.",
-                "chargeLimit", Optional: true));
+            steps.Add(new("chargeChange", StepKind.Change, "Battery charge limit",
+                "Wyvern sets the charge limit to a different value, checks that the laptop took it, then puts it back.", "", "chargeLimit", Optional: true));
         return steps;
     }
+
+    /// <summary>Asked only where the laptop reports no fan speed.</summary>
+    private const string FansLouder = "Did the fans get louder?";
+
+    /// <summary>
+    /// Added after the readings when a fan that should be turning reads 0 RPM under a fan setting other than Auto: does
+    /// it turn when the laptop controls it?
+    /// </summary>
+    public static VerifyStep FanAuto => new("fanAuto", StepKind.Change, "Fan in Auto",
+        "The fan should be turning but reads 0 RPM. Wyvern gives the fans to the laptop (Auto) for a few seconds, reads the speed again, " +
+        "then puts your fan setting back.", FanStoppedQuestion, "fanMode");
+
+    /// <summary>What a setting is called on screen.</summary>
+    public static string SettingName(string setting) => setting switch
+    {
+        "shiftMode" => "performance level",
+        "fanMode" => "fan setting",
+        "kbdBacklight" => "keyboard light",
+        "chargeLimit" => "battery charge limit",
+        "coolerBoost" => "Cooler Boost",
+        _ when setting.Contains("CurveSpeed") => "fan curve",
+        _ => setting,
+    };
+
+    /// <summary>The last page: what works, what didn't, and what (if anything) still has to be done.</summary>
+    public static string Ending(IReadOnlyList<VerifyResult> results, IReadOnlyList<string> notBack, bool writable = true)
+    {
+        var lines = new List<string>();
+        void Add(string label, Func<VerifyResult, bool> which)
+        {
+            var names = string.Join(", ", results.Where(which).Select(r => r.Title));
+            if (names != "") lines.Add($"{label}: {names}.");
+        }
+        Add("Works", r => r.Answer == StepAnswer.Yes);
+        Add("Can be set, effect not seen", r => r.Answer == StepAnswer.Skipped && r.Accepted);
+        Add("Not working", r => r.Answer == StepAnswer.No);
+        Add("Not checked", r => r.Answer is StepAnswer.Skipped or StepAnswer.Unanswered && !r.Accepted);
+        if (!writable) lines.Add("Wyvern can't change settings on this laptop yet. Sending the report helps add it.");
+        else lines.Add(NotBackText(notBack) ?? "Everything is back as it was.");
+        return string.Join("\n", lines);
+    }
+
+    /// <summary>Which settings didn't go back and what to do; null when everything did.</summary>
+    public static string? NotBackText(IReadOnlyList<string> notBack) => notBack.Count == 0 ? null
+        : $"Not back as it was: {string.Join(", ", notBack.Select(SettingName).Distinct())}. Click restore in the main window.";
 
     /// <summary>
     /// The value a change step writes: clearly different from now, inside the setting's allowed values. Null when
@@ -125,6 +143,8 @@ public static class VerifyPlan
     /// </summary>
     public static int? TestValue(SettingDefView s, int current) => s switch
     {
+        // Fans: only ever to the laptop's own control.
+        { Name: "fanMode", Values: { } modes } => modes.TryGetValue("auto", out var auto) && auto != current ? auto : null,
         // Named levels: eco (lower limits: the safe direction, and clearly measurable under load), else turbo, else any
         // other allowed value.
         { Values: { Count: > 0 } v } => new[] { "eco", "turbo" }.Where(v.ContainsKey).Select(k => v[k])
@@ -135,17 +155,39 @@ public static class VerifyPlan
     };
 
     /// <summary>The "Verify my laptop" section of a support report.</summary>
-    public static string ToMarkdown(IReadOnlyList<VerifyResult> results, string firmware, DateTime when)
+    public static string ToMarkdown(IReadOnlyList<VerifyResult> results, string firmware, DateTime when, CheckKind kind = CheckKind.Full)
     {
         var sb = new StringBuilder();
         sb.AppendLine("### Verify my laptop").AppendLine();
-        sb.AppendLine($"Run {when:yyyy-MM-dd HH:mm} on firmware {(firmware == "" ? "unknown" : firmware)}.").AppendLine();
+        sb.AppendLine($"Run {when:yyyy-MM-dd HH:mm} on firmware {(firmware == "" ? "unknown" : firmware)}.{Marker(kind)}").AppendLine();
         sb.AppendLine("| Step | Answer | What Wyvern saw |").AppendLine("|---|---|---|");
         foreach (var r in results)
             sb.AppendLine($"| {r.Title} | {r.Answer} | {r.Notes.Replace("|", "/").Replace("\n", " ")} |");
         return sb.ToString();
     }
+
+    private static string Marker(CheckKind kind) => kind switch
+    {
+        CheckKind.StoppedEarly => " Stopped early.",
+        CheckKind.Calibration => " First-start calibration only.",
+        _ => "",
+    };
+
+    /// <summary>
+    /// Whether new results replace the saved ones: never fewer results over more (half a check, or the short
+    /// calibration, over a full check of the same firmware).
+    /// </summary>
+    public static bool Replaces(CheckKind kind, string? saved, string firmware)
+    {
+        if (saved is null || firmware == "" || !saved.Contains(firmware, StringComparison.Ordinal)) return true;
+        var old = saved.Contains(Marker(CheckKind.StoppedEarly), StringComparison.Ordinal) ? CheckKind.StoppedEarly
+            : saved.Contains(Marker(CheckKind.Calibration), StringComparison.Ordinal) ? CheckKind.Calibration : CheckKind.Full;
+        return kind >= old;
+    }
 }
+
+/// <summary>What saved check results come from, the least complete first.</summary>
+public enum CheckKind { StoppedEarly, Calibration, Full }
 
 /// <summary>The parts of a setting the test-value choice needs.</summary>
 public sealed record SettingDefView(string Name, IReadOnlyDictionary<string, int>? Values, int? Min, int? Max)

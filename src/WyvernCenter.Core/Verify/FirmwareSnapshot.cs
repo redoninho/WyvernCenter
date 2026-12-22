@@ -24,6 +24,7 @@ public static class FirmwareSnapshot
         var bytes = new Dictionary<string, int>();
         for (var offset = 0; offset < 256; offset++)
         {
+            if (Wmi2Dump.IsBattery(offset)) continue;
             try { bytes[$"EC 0x{offset:X2}"] = ec.ReadByte(offset); }
             catch { /* refused by the firmware: left out */ }
         }

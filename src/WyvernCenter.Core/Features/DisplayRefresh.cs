@@ -2,21 +2,32 @@ using System.Runtime.InteropServices;
 
 namespace WyvernCenter.Core.Features;
 
-/// <summary>Refresh-rate switching for the internal panel (the display driven by the Intel iGPU on Optimus laptops).</summary>
+/// <summary>Refresh-rate switching for the laptop's own panel, never for an external monitor.</summary>
 public static class DisplayRefresh
 {
     public static int[] RatesFor(IEnumerable<(int W, int H, int Hz)> modes, int width, int height) =>
         modes.Where(m => m.W == width && m.H == height && m.Hz > 1).Select(m => m.Hz).Distinct().OrderBy(h => h).ToArray();
 
-    /// <summary>The device name (e.g. \\.\DISPLAY1) of the internal panel, or null if it can't be identified.</summary>
-    /// <remarks>
-    /// Asks Windows which active display is connected internally (eDP / LVDS / "internal"): an external monitor can be
-    /// driven by the Intel iGPU too and can come first in the list (seen: an MSI monitor at 120 Hz listed before the
-    /// laptop's own 144 Hz AUO panel). The older guess (first Intel display, else the primary) is the fallback.
-    /// </remarks>
-    public static string? InternalDisplay() => InternalByConnection() ?? FirstIntelDisplay();
+    /// <summary>Auto on battery saves power, but never with a rate that looks like a stutter.</summary>
+    public const int AutoFloorHz = 48;
 
-    private static string? InternalByConnection()
+    /// <summary>Auto's rate: the highest on the charger; on battery the lowest from <see cref="AutoFloorHz"/> up.</summary>
+    /// <param name="rates">What the panel offers; not empty.</param>
+    public static int AutoRate(IReadOnlyCollection<int> rates, bool onBattery) =>
+        onBattery && rates.Where(r => r >= AutoFloorHz).ToList() is { Count: > 0 } smooth ? smooth.Min() : rates.Max();
+
+    /// <summary>A connection inside the laptop (eDP, LVDS, "internal"), not a socket on its side.</summary>
+    public static bool IsInternal(uint outputTechnology) => outputTechnology is TechInternal or TechLvds or TechEdp or TechUdiEmbedded;
+
+    /// <summary>
+    /// The device name (e.g. \\.\DISPLAY1) of the laptop's own panel, or null when it's off (lid closed) or Windows
+    /// can't tell: another screen is never taken for it.
+    /// </summary>
+    /// <remarks>
+    /// Asks Windows how each active display is connected: an external monitor can be driven by the Intel iGPU too and
+    /// can come first in the list (seen: an MSI monitor at 120 Hz listed before the laptop's own 144 Hz AUO panel).
+    /// </remarks>
+    public static string? InternalDisplay()
     {
         try
         {
@@ -26,8 +37,7 @@ public static class DisplayRefresh
             if (QueryDisplayConfig(QdcOnlyActivePaths, ref nPaths, paths, ref nModes, modes, IntPtr.Zero) != 0) return null;
             for (var i = 0; i < nPaths; i++)
             {
-                var tech = paths[i].targetOutputTechnology;
-                if (tech is not (TechInternal or TechLvds or TechEdp or TechUdiEmbedded)) continue;
+                if (!IsInternal(paths[i].targetOutputTechnology)) continue;
                 var name = new SourceDeviceName
                 {
                     type = GetSourceName,
@@ -39,22 +49,8 @@ public static class DisplayRefresh
                 if (DisplayConfigGetDeviceInfo(ref name) == 0 && !string.IsNullOrEmpty(name.viewGdiDeviceName)) return name.viewGdiDeviceName;
             }
         }
-        catch { /* older Windows or a driver without display config: fall back */ }
+        catch { /* older Windows or a driver without display config: no refresh-rate control */ }
         return null;
-    }
-
-    private static string? FirstIntelDisplay()
-    {
-        var dd = new DisplayDevice { cb = Marshal.SizeOf<DisplayDevice>() };
-        string? fallback = null;
-        for (uint i = 0; EnumDisplayDevices(null, i, ref dd, 0); i++, dd.cb = Marshal.SizeOf<DisplayDevice>())
-        {
-            var attached = (dd.StateFlags & AttachedToDesktop) != 0;
-            if (!attached || dd.DeviceString.Contains("Virtual", StringComparison.OrdinalIgnoreCase)) continue;
-            if (dd.DeviceString.Contains("Intel", StringComparison.OrdinalIgnoreCase)) return dd.DeviceName;
-            if ((dd.StateFlags & PrimaryDevice) != 0) fallback = dd.DeviceName;
-        }
-        return fallback;
     }
 
     public static (int Width, int Height, int Hz)? Current(string device)
@@ -120,19 +116,6 @@ public static class DisplayRefresh
     private const int CurrentSettings = -1;
     private const int DmDisplayFrequency = 0x400000;
     private const int CdsUpdateRegistry = 0x01;
-    private const int AttachedToDesktop = 0x1;
-    private const int PrimaryDevice = 0x4;
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct DisplayDevice
-    {
-        public int cb;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
-        public int StateFlags;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
-    }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct DevMode
@@ -147,9 +130,6 @@ public static class DisplayRefresh
         public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
         public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
     }
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern bool EnumDisplayDevices(string? device, uint index, ref DisplayDevice dd, uint flags);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool EnumDisplaySettings(string device, int mode, ref DevMode dm);

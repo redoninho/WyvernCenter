@@ -16,8 +16,6 @@ public sealed class CommandPalette : Form
     public CommandPalette(IEnumerable<PaletteCommand> commands)
     {
         all = commands.ToList();
-        AutoScaleDimensions = new SizeF(96F, 96F);
-        AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
@@ -53,10 +51,22 @@ public sealed class CommandPalette : Form
         list.Picked += Run;
         Controls.AddRange(new Control[] { title, esc, prompt, search, list });
         ClientSize = new Size(w, list.Bottom + Theme.S(10));
+        // Last: set earlier, Windows Forms scales the still empty window and leaves the controls at 100 %.
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
 
         search.TextChanged += (_, _) => Filter();
         Deactivate += (_, _) => { if (!runningCommand) Close(); };
         Filter();
+    }
+
+    /// <summary>Places the palette, with a shorter list (it scrolls) where the screen is too low for all of it.</summary>
+    public void PlaceAt(Point at, Rectangle area)
+    {
+        var over = Math.Max(0, Height - area.Height);
+        list.Height -= over;
+        Height -= over;
+        Location = new Point(Math.Clamp(at.X, area.Left, Math.Max(area.Left, area.Right - Width)), Math.Clamp(at.Y, area.Top, area.Bottom - Height));
     }
 
     private bool runningCommand;
@@ -157,7 +167,7 @@ public sealed class CommandPalette : Form
             Invalidate();
         }
 
-        public void Move(int by)
+        public new void Move(int by)
         {
             if (items.Count == 0) return;
             var next = Math.Clamp(selected + by, 0, items.Count - 1);

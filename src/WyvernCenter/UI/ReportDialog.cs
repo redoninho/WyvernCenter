@@ -15,7 +15,7 @@ public static class ReportDialog
     /// <param name="report">report.md's text (put on the clipboard here).</param>
     public static Form Create(AppController app, string folder, string report)
     {
-        var form = new Form
+        var form = new ScrollForm
         {
             Text = "Send support report",
             FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -23,8 +23,6 @@ public static class ReportDialog
             MinimizeBox = false,
             ShowInTaskbar = false,
             StartPosition = FormStartPosition.CenterParent,
-            AutoScaleDimensions = new SizeF(96F, 96F),
-            AutoScaleMode = AutoScaleMode.Dpi,
             BackColor = Theme.FormBack,
             ForeColor = Theme.ForeMain,
             Font = Theme.UiFont(10f),
@@ -77,8 +75,8 @@ public static class ReportDialog
         // The ACPI table can't be read on every laptop: then there is only the report text, and nothing to attach.
         var hasTable = File.Exists(Path.Combine(folder, "dsdt.aml"));
         Text("Your report is ready", 26, 13f, FontStyle.Bold);
-        Text("The laptop's model, firmware version and firmware readings. No serial numbers or personal data. " +
-             "Wyvern sends nothing itself: pick a way below.", 40);
+        Text("Your laptop's model, its readings, what the check found and what Wyvern changed. No serial numbers or " +
+             "personal data. Wyvern sends nothing itself: pick a way below.", 58);
         Text($"Send it to   {VerifyPlan.ReportEmail}", 26, 12f, FontStyle.Bold, Theme.Accent);
         Text(ReplyPromise, 20, 9f, color: Theme.ForeDim);
         y += Theme.S(8);
@@ -89,9 +87,9 @@ public static class ReportDialog
         Buttons(
             ("Gmail", () => Email(() => SupportLinks.EmailWithGmail(app.ModelName, app.FirmwareId, hasTable)), true, true),
             ("Outlook.com", () => Email(() => SupportLinks.EmailWithOutlookWeb(app.ModelName, app.FirmwareId, hasTable)), true, true),
-            (app2 is null ? "Email app (none set)" : Short(app2), () => Email(() => SupportLinks.EmailWithApp(app.ModelName, app.FirmwareId, hasTable)), true, app2 is not null));
-        Text("Then press Ctrl + V to paste the report (it's already copied) and send." +
-             (hasTable ? " Attaching dsdt.aml from the folder helps too." : " That's all: this laptop has no second file to attach."), 36, 8.75f, color: Theme.ForeDim);
+            (app2 is null ? "No email app" : Short(app2), () => Email(() => SupportLinks.EmailWithApp(app.ModelName, app.FirmwareId, hasTable)), true, app2 is not null));
+        Text("Then press Ctrl + V to paste the whole report (it's already copied) and send." +
+             (hasTable ? " Attaching dsdt.aml from the folder helps too." : " That's all: this laptop has no second file to attach."), 50, 8.75f, color: Theme.ForeDim);
         y += Theme.S(6);
 
         // 2. By hand, with any email.
@@ -117,6 +115,9 @@ public static class ReportDialog
         form.Controls.AddRange(new Control[] { status, close });
         form.CancelButton = close;
         form.ClientSize = new Size(w, y + Theme.S(34) + Theme.S(18));
+        // Last: set earlier, Windows Forms scales the still empty window and leaves the controls at 100 %.
+        form.AutoScaleDimensions = new SizeF(96F, 96F);
+        form.AutoScaleMode = AutoScaleMode.Dpi;
         form.HandleCreated += (_, _) => Theme.DarkTitleBar(form.Handle);
         Say(copied ? "Report saved and copied." : "Report saved.");
         return form;
@@ -149,6 +150,9 @@ public static class ReportDialog
 
     private static bool TryCopy(string text)
     {
+#if DEBUG
+        if (Demo.On) return true; // the simulated app leaves the clipboard alone
+#endif
         try { Clipboard.SetText(text); return true; }
         catch { return false; }
     }

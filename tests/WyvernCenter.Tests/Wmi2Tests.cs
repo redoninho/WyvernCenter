@@ -25,6 +25,10 @@ public sealed class FakeWmi2 : IWmi2Transport
         new byte[] { 0x33, 21, 58, 106, 133, 146, 150, 0x44 },
     };
     public bool RefuseSetFan { get; set; }
+    /// <summary>Set_Data at this EC offset throws.</summary>
+    public int? FailWritesAt { get; set; }
+    /// <summary>Set_Data ignores this value at this EC offset (the byte keeps what it had).</summary>
+    public (int Offset, int Value)? Refuse { get; set; }
 
     public byte[] Call(Wmi2Method method, byte[] input)
     {
@@ -46,7 +50,8 @@ public sealed class FakeWmi2 : IWmi2Transport
                 output[1] = Ram[input[0]];
                 break;
             case Wmi2Method.SetData:
-                Ram[input[0]] = input[1];
+                if (FailWritesAt == input[0]) throw new AcpiWmiException(AcpiWmiException.ItemNotFound, "Set_Data");
+                if (Refuse != (input[0], input[1])) Ram[input[0]] = input[1];
                 break;
             case Wmi2Method.GetFan when input[0] == 0:
                 Tach.CopyTo(output, 1);

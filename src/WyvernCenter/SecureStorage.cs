@@ -91,12 +91,9 @@ public static class SecureStorage
     {
         get
         {
-            var launcher = WyvernCenter.Core.Update.UpdateInstaller.LauncherPath(InstallDir);
             var inVersionFolder = RunningInstalled && !string.Equals(RunningDir, InstallDir, StringComparison.OrdinalIgnoreCase);
-            // The launcher is a couple of MB; a far bigger file there is still the pre-0.6 single exe (~147 MB), which
-            // must never be taken for it.
-            try { return inVersionFolder && File.Exists(launcher) && new FileInfo(launcher).Length < 20 * 1024 * 1024 ? launcher : Environment.ProcessPath!; }
-            catch (IOException) { return Environment.ProcessPath!; }
+            return inVersionFolder && WyvernCenter.Core.Update.UpdateInstaller.HasLauncher(InstallDir)
+                ? WyvernCenter.Core.Update.UpdateInstaller.LauncherPath(InstallDir) : Environment.ProcessPath!;
         }
     }
 
@@ -154,7 +151,12 @@ public static class SecureStorage
         var installed = Path.Combine(dir, WyvernCenter.Core.Update.AppManifest.FileName);
         if (File.Exists(installed) && File.ReadAllBytes(installed).AsSpan().SequenceEqual(manifestBytes)) return dir;
         if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); // a half-finished attempt, or another build of this version
-        try { WyvernCenter.Core.Update.AppManifest.CopyVerified(RunningDir, dir, entries, manifestBytes); }
+        try
+        {
+            Directory.CreateDirectory(dir);
+            WyvernCenter.Core.Update.UpdateInstaller.MarkNotStarted(dir);
+            WyvernCenter.Core.Update.AppManifest.CopyVerified(RunningDir, dir, entries, manifestBytes);
+        }
         catch { try { Directory.Delete(dir, recursive: true); } catch { } throw; }
         return dir;
     }
@@ -165,21 +167,18 @@ public static class SecureStorage
     /// it needs them, all session long; from a folder a normal program can write to, any of them could be swapped for
     /// another after the administrator prompt. From Program Files nothing can. (The single exe had no loose DLLs.)
     /// When the copy can't be made, this copy just runs where it is, as before.
+    /// An old download never takes over from a newer version that is installed: that one is started instead.
     /// </summary>
     public static bool ContinueFromProgramFiles(string[] args)
     {
         if (!IsFolderBuild || RunningInstalled) return false;
+        var mine = WyvernCenter.Core.Update.UpdateRelease.ParseVersion(AppController.Version);
+        if (WyvernCenter.Core.Update.UpdateInstaller.NewerExe(InstallDir, mine) is { } newer)
+            try { StartCopy(newer, args); return true; }
+            catch (System.ComponentModel.Win32Exception) { } // Windows won't start it: this version will do
         try
         {
-            var dir = InstallFolder();
-            var psi = new System.Diagnostics.ProcessStartInfo(Path.Combine(dir, WyvernCenter.Core.Update.AppManifest.ExeName))
-            {
-                UseShellExecute = false,
-                WorkingDirectory = dir,
-            };
-            foreach (var a in args) psi.ArgumentList.Add(a);
-            WyvernCenter.Core.Update.UpdateInstaller.ScrubRuntimeSettings(psi);
-            System.Diagnostics.Process.Start(psi)?.Dispose();
+            StartCopy(Path.Combine(InstallFolder(), WyvernCenter.Core.Update.AppManifest.ExeName), args);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.ComponentModel.Win32Exception)
@@ -187,6 +186,40 @@ public static class SecureStorage
             return false;
         }
     }
+
+    private static void StartCopy(string exe, IEnumerable<string> args)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        WyvernCenter.Core.Update.UpdateInstaller.ScrubRuntimeSettings(psi);
+        System.Diagnostics.Process.Start(psi)?.Dispose();
+    }
+
+    /// <summary>This installed version has never been up and running (see <see cref="WyvernCenter.Core.Update.UpdateInstaller.NotStartedName"/>).</summary>
+    public static bool RunningUnproven => RunningInstalled && WyvernCenter.Core.Update.UpdateInstaller.IsNotStarted(RunningDir);
+
+    /// <summary>Up and running: from now on the launcher starts this version. Throws when the mark can't be removed.</summary>
+    public static void MarkStarted()
+    {
+        if (RunningUnproven) WyvernCenter.Core.Update.UpdateInstaller.MarkStarted(RunningDir);
+    }
+
+    /// <summary>
+    /// This version can't start: goes back to one that has run before. It waits for this copy to exit. False when there
+    /// is no other version, or it can't be started either.
+    /// </summary>
+    public static bool StartOtherVersion()
+    {
+        if (WyvernCenter.Core.Update.UpdateInstaller.OtherExe(InstallDir, RunningDir) is not { } exe) return false;
+        try { StartCopy(exe, new[] { Program.RestartedArg }); return true; }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+    }
+
+    /// <summary>A file this version needs that isn't there (an antivirus may have taken it), or null.</summary>
+    public static string? MissingFile() => IsFolderBuild
+        ? WyvernCenter.Core.Update.AppManifest.Parse(System.Text.Encoding.UTF8.GetString(startupManifest!))
+            .Select(e => e.Path).FirstOrDefault(p => !File.Exists(WyvernCenter.Core.Update.AppManifest.Under(RunningDir, p)))
+        : null;
 
     /// <summary>
     /// Copies this build into Program Files and returns the installed exe. A folder build goes to its own version folder
@@ -200,6 +233,7 @@ public static class SecureStorage
         if (IsFolderBuild)
         {
             var dir = InstallFolder();
+            WyvernCenter.Core.Update.UpdateInstaller.MarkStarted(dir); // the very same files are running now
             // The startup task gets the launcher's fixed path (it starts the newest version), so updates never move it.
             return WyvernCenter.Core.Update.UpdateInstaller.InstallLauncher(InstallDir, dir)
                    ?? Path.Combine(dir, WyvernCenter.Core.Update.AppManifest.ExeName);

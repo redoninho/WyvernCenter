@@ -31,6 +31,21 @@ public sealed class WindowsPowerOverlay : IPowerOverlay
 
     public PowerOverlay? Get() => PowerGetEffectiveOverlayScheme(out var g) == 0 ? FromGuid(g) : null;
 
+    /// <summary>
+    /// The mode Windows holds for the charger or for battery, whichever is in use now: Windows has no call for that, so
+    /// it's read from where Windows keeps it. Falls back to the mode in effect.
+    /// </summary>
+    public PowerOverlay? SavedFor(bool onAc)
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes");
+            if (key?.GetValue(onAc ? "ActiveOverlayAcPowerScheme" : "ActiveOverlayDcPowerScheme") is string s && Guid.TryParse(s, out var g)) return FromGuid(g);
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or IOException or UnauthorizedAccessException) { }
+        return Get();
+    }
+
     public void Set(PowerOverlay overlay)
     {
         var err = PowerSetActiveOverlayScheme(ToGuid(overlay));

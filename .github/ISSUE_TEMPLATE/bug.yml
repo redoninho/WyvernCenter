@@ -28,8 +28,9 @@ body:
     attributes:
       label: Steps to reproduce
   - type: textarea
-    id: log
+    id: report
     attributes:
-      label: Log
-      description: If relevant, the end of C:\Program Files\Wyvern Center\data\log.txt (and crash.log if there is one). Open them from an administrator Notepad.
-      render: text
+      label: Support report
+      description: >-
+        In Wyvern Center, Settings → This laptop → Send support report → Copy report, then paste all of it here. It has no
+        serial numbers or personal data. Please don't post log.txt or crash.log: they can contain your Windows user name.

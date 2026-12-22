@@ -30,6 +30,15 @@ public static class MsiServices
     /// <summary>Running now, or set to start with Windows.</summary>
     public static bool Interferes(ServiceState s) => s.Running || s.StartMode is ServiceStartMode.Automatic or ServiceStartMode.Boot or ServiceStartMode.System;
 
+    /// <summary>The MSI app whose services run now and set the level and fans by themselves, or null.</summary>
+    /// <param name="foundationIsOurs">Wyvern itself uses MSI Foundation Service (for the charge limit), so it proves nothing.</param>
+    public static string? RunningApp(IEnumerable<ServiceState> installed, bool foundationIsOurs)
+    {
+        var running = installed.Where(s => s.Running).Select(s => s.Name).ToList();
+        if (running.Any(n => n is "MSI_Central_Service" or "MSI_Companion_Service" or "MSI_VoiceControl_Service")) return "MSI Center";
+        return running.Contains("MSI Foundation Service") && !foundationIsOurs ? "MSI's own app" : null;
+    }
+
     public static string Describe(ServiceState s) =>
         s.Running ? "running" : s.StartMode switch
         {

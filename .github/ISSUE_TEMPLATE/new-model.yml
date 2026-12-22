@@ -6,8 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks! In Wyvern Center open **Settings → This laptop → Create support report**. A folder opens with `report.md` and `dsdt.aml`.
-        Paste `report.md` below and attach `dsdt.aml` (drag it into the box). Neither contains serial numbers or personal data.
+        Thanks! In Wyvern Center open **Settings → This laptop → Send support report**, click **Copy report** and paste it below.
+        If you can, also attach `dsdt.aml` (**Open folder** shows it; drag it into the box). Neither contains serial numbers or personal data.
   - type: input
     id: model
     attributes:
@@ -18,9 +18,8 @@ body:
   - type: textarea
     id: report
     attributes:
-      label: Support report (report.md)
-      description: Paste the whole file, and attach dsdt.aml.
-      render: markdown
+      label: Support report
+      description: Paste all of it, down to the line "End of report".
     validations:
       required: true
   - type: textarea

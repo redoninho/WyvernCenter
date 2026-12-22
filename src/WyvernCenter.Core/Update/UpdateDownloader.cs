@@ -222,17 +222,7 @@ public static partial class UpdateInstaller
     public static bool NewerVersionInstalled(string installDir, string runningDir)
     {
         if (FolderVersion(Path.GetFileName(runningDir.TrimEnd(Path.DirectorySeparatorChar))) is not { } mine) return false;
-        try
-        {
-            foreach (var dir in Directory.EnumerateDirectories(installDir))
-            {
-                var info = new DirectoryInfo(dir);
-                if (FolderVersion(info.Name) is not { } v || v <= mine || info.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
-                if (File.Exists(Path.Combine(dir, AppManifest.ExeName)) && File.Exists(Path.Combine(dir, AppManifest.FileName))) return true;
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        return false;
+        return NewerExe(installDir, mine) is not null; // one that never got going doesn't count
     }
 
     /// <summary>
@@ -251,7 +241,7 @@ public static partial class UpdateInstaller
     /// <summary>The runtime DLLs the single-exe versions (before 0.6) kept next to their exe, and a replaced exe.</summary>
     public static readonly string[] LegacyFiles =
     {
-        OldName, "D3DCompiler_47_cor3.dll", "PenImc_cor3.dll", "PresentationNative_cor3.dll", "vcruntime140_cor3.dll", "wpfgfx_cor3.dll",
+        OldName, LauncherTempName, "D3DCompiler_47_cor3.dll", "PenImc_cor3.dll", "PresentationNative_cor3.dll", "vcruntime140_cor3.dll", "wpfgfx_cor3.dll",
     };
 
     public const string OldName = "WyvernCenter.old.exe";
@@ -265,25 +255,16 @@ public static partial class UpdateInstaller
     /// <summary>
     /// Puts this version's launcher at <paramref name="installDir"/>\WyvernCenter.exe, the one path that never changes
     /// (the startup task, pins and shortcuts point at it; it starts the newest version folder). Whatever is there (the
-    /// pre-0.6 single exe, perhaps still running, or an older launcher) is renamed aside, which Windows allows even for
-    /// a running exe, and removed by <see cref="CleanUp"/>. Returns the launcher's path, or null when this version has none.
+    /// pre-0.6 single exe, or an older launcher) is replaced in one step; if it's running it is renamed aside, which
+    /// Windows allows, and removed by <see cref="CleanUp"/>. Returns the launcher's path, or null when this version has none.
     /// </summary>
     public static string? InstallLauncher(string installDir, string versionDir)
     {
         var source = LauncherIn(versionDir);
         if (!File.Exists(source)) return null;
         var target = LauncherPath(installDir);
-        if (File.Exists(target))
-        {
-            if (AppManifest.FileSha(target) == AppManifest.FileSha(source)) return target;
-            var old = Path.Combine(installDir, OldName);
-            if (File.Exists(old)) File.Delete(old);
-            File.Move(target, old);
-            try { File.Copy(source, target); }
-            catch { if (!File.Exists(target)) File.Move(old, target); throw; }
-            return target;
-        }
-        File.Copy(source, target);
+        if (File.Exists(target) && AppManifest.FileSha(target) == AppManifest.FileSha(source)) return target;
+        SwapIn(source, target, Path.Combine(installDir, OldName));
         return target;
     }
 
@@ -299,6 +280,7 @@ public static partial class UpdateInstaller
             if (runningDir is not null && SameDir(target, runningDir)) throw new IOException("That version is the one running.");
             Directory.Delete(target, recursive: true);
         }
+        MarkNotStarted(staged); // before it's in place: until it has run, the launcher prefers the version running now
         Directory.Move(staged, target);
         return Path.Combine(target, AppManifest.ExeName);
     }
@@ -307,7 +289,9 @@ public static partial class UpdateInstaller
     public static void Remove(string exePath)
     {
         var dir = Path.GetDirectoryName(exePath)!;
-        if (IsVersionFolder(Path.GetFileName(dir)) && Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        if (!IsVersionFolder(Path.GetFileName(dir)) || !Directory.Exists(dir)) return;
+        File.Delete(Path.Combine(dir, AppManifest.FileName)); // first: without its list a half-deleted folder is never started
+        Directory.Delete(dir, recursive: true);
     }
 
     /// <summary>
@@ -316,7 +300,8 @@ public static partial class UpdateInstaller
     /// data folder stays), and never a newer version's folder. Never throws.
     /// </summary>
     /// <param name="launcherInPlace">True when the install folder's WyvernCenter.exe is the launcher (kept); false when
-    /// it is still the pre-0.6 single exe (removed, so an old version can't be started by mistake).</param>
+    /// this version's couldn't be put there: an older launcher stays (the startup task and shortcuts start it), the
+    /// pre-0.6 single exe is removed, so an old version can't be started by mistake.</param>
     public static void CleanUp(string installDir, string stagingDir, string? runningDir, bool launcherInPlace = true)
     {
         try { if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, recursive: true); } catch { }
@@ -332,7 +317,7 @@ public static partial class UpdateInstaller
             }
         }
         catch { }
-        foreach (var name in launcherInPlace ? LegacyFiles : LegacyFiles.Append(AppManifest.ExeName))
+        foreach (var name in launcherInPlace || HasLauncher(installDir) ? LegacyFiles : LegacyFiles.Append(AppManifest.ExeName))
             try { var f = Path.Combine(installDir, name); if (File.Exists(f)) File.Delete(f); } catch { }
     }
 

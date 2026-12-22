@@ -44,7 +44,7 @@ public sealed class SystemMonitor
 
     public MonitorSample Sample()
     {
-        var ec = Try<EcReading>(() => _ec.Read());
+        var ec = Try<EcReading>(() => _ec.Read() is var r ? r with { GpuTemp = GpuTemp.FromEc(r.GpuTemp) } : null);
         var cpu = Try<CpuReading>(() => _cpu.Read());
         var gpu = ec?.GpuTemp is > 0 ? Try<GpuReading>(() => _gpu.Read()) : null;
         var battery = Try<BatteryReading>(() => _battery.Read());

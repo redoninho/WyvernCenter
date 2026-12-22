@@ -37,12 +37,14 @@
           "0x83",
           "0x84",
           "0x85",
+          "0x86",
           "0xC0",
           "0xC1",
           "0xC2",
           "0xC3",
           "0xC4",
-          "0xC5"
+          "0xC5",
+          "0xC6"
         ]
       },
       "verified": true,
@@ -56,16 +58,20 @@
       "values": {
         "auto": "0x0D",
         "silent": "0x1D",
-        "advanced": "0x4D"
+        "advanced": "0x4D",
+        "advancedAlt": "0x8D"
       },
       "expect": {
         "mask": "0x0F",
         "values": [
           "0x0D"
+        ],
+        "bytes": [
+          "0x00"
         ]
       },
       "verified": true,
-      "note": "EC 0xD4: auto 0x0D, silent 0x1D; custom curves 0x4D (bit 6 set, bit 7 clear): MSI Center's 2022 fan module writes it, YAMDCC's EC notes call it required, and the fans followed it on a Thin 15 B12UCX and a GP66 Leopard 11UH. (MSI Center's 2026 module writes 0x8D instead, bit 7; the firmware accepts both. Back to auto is always the whole byte 0x0D.) Written only if the current byte's low nibble is 0xD."
+      "note": "EC 0xD4: auto 0x0D, silent 0x1D; custom curves 0x4D (bit 6 set, bit 7 clear): MSI Center's 2022 fan module writes it, YAMDCC's EC notes call it required, and the fans followed it on a Thin 15 B12UCX and a GP66 Leopard 11UH. (MSI Center's 2026 module writes 0x8D instead, bit 7; the firmware accepts both, so 0x8D is tried where the fans do not follow a curve with 0x4D. Back to auto is always the whole byte 0x0D.) Written only if the current byte's low nibble is 0xD, or the byte is 0x00 (five models' dumps; two of them read 0x0C/0x0D at other times)."
     },
     "kbdBacklight": {
       "route": "wmi2",

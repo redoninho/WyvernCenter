@@ -65,6 +65,10 @@ public sealed record SettingDef(
 
     public int Shift => Mask == 0 ? 0 : System.Numerics.BitOperations.TrailingZeroCount(Mask);
 
+    /// <summary>A second value for the same thing (custom curves), only tried where the first doesn't work: a firmware
+    /// that refuses it still takes the others.</summary>
+    public bool IsAlternative(int value) => Values?.TryGetValue("advancedAlt", out var alt) == true && alt == value;
+
     public bool Allows(int value) =>
         Values is { Count: > 0 } ? Values.Values.Contains(value) : Min is not null && Max is not null && value >= Min && value <= Max;
 }

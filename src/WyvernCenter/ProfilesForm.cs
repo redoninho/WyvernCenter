@@ -8,7 +8,7 @@ namespace WyvernCenter;
 /// each explained by a hover ⓘ. Right: both fan curves, as large as the window allows. Edits save at once; edits to
 /// the profile in use apply at once. Opens beside the main window at its height.
 /// </summary>
-public sealed class ProfilesForm : Form, IFitsHeight
+public sealed class ProfilesForm : ScrollForm, IFitsHeight
 {
     private static readonly (Turbo Value, string Label)[] Turbos =
     {
@@ -214,8 +214,6 @@ public sealed class ProfilesForm : Form, IFitsHeight
         gpuEditor = R.Add(new CurveEditor { Title = "GPU fan", Accent = Theme.Gpu }, 260);
         cpuEditor.RpmAt = app.FanRpmAt; // RPM as seen in use (the CPU fan's; the GPU fan's tachometer isn't learned)
         cpuEditor.CurveChanged += (_, _) => { var v = cpuEditor.Speeds; Edit(p => p.CpuCurve = v); };
-        cpuEditor.LockedClick += (_, _) => app.ShowVerify();
-        gpuEditor.LockedClick += (_, _) => app.ShowVerify();
         gpuEditor.CurveChanged += (_, _) => { var v = gpuEditor.Speeds; Edit(p => p.GpuCurve = v); };
         fanTools = R.Row(2, 30, _ => new RButton { Secondary = true, BorderColor = Theme.Gray });
         fanTools[0].Text = "Copy CPU curve to GPU";
@@ -253,12 +251,12 @@ public sealed class ProfilesForm : Form, IFitsHeight
     public void FitHeight(int height)
     {
         var client = height - (Height - ClientSize.Height);
-        var gap = Theme.S(8);
+        int gap = Dpi(Theme.S(8)), foot = Dpi(Theme.S(12)), top = Dpi(editorsTop);
         var toolsH = fanTools[0].Height;
-        var minClient = Math.Max(Controls[0].Height, editorsTop + 2 * Theme.S(180) + toolsH + 3 * gap + Theme.S(12));
+        var minClient = Math.Max(lblFeedback.Bottom + gap + foot, top + 2 * Dpi(Theme.S(180)) + toolsH + 3 * gap + foot);
         client = Math.Max(client, minClient);
-        var editorH = (client - editorsTop - toolsH - 3 * gap - Theme.S(12)) / 2;
-        cpuEditor.SetBounds(cpuEditor.Left, editorsTop, cpuEditor.Width, editorH);
+        var editorH = (client - top - toolsH - 3 * gap - foot) / 2;
+        cpuEditor.SetBounds(cpuEditor.Left, top, cpuEditor.Width, editorH);
         gpuEditor.SetBounds(gpuEditor.Left, cpuEditor.Bottom + gap, gpuEditor.Width, editorH);
         foreach (var b in fanTools) b.Top = gpuEditor.Bottom + gap;
         foreach (Control c in Controls) c.Height = client;
@@ -329,7 +327,9 @@ public sealed class ProfilesForm : Form, IFitsHeight
     }
 
     private void ShowClock(int? mhz) =>
-        lblClock.Text = ProfileText.ClockLabel(mhz) + (Current.Turbo == Turbo.Off ? $"  (turbo off: max {Presets.BaseMhz / 1000.0:F1})" : "");
+        lblClock.Text = Current.Turbo != Turbo.Off ? ProfileText.ClockLabel(mhz)
+            : mhz is > 0 && mhz <= Presets.BaseMhz ? ProfileText.ClockLabel(mhz) + ", turbo off"
+            : $"max {Presets.BaseMhz / 1000.0:F1}, turbo off"; // without turbo the CPU can't go above its base clock
 
     private void Sync()
     {
@@ -343,7 +343,7 @@ public sealed class ProfilesForm : Form, IFitsHeight
         ddProfile.SetSilently(listedIds.IndexOf(selected));
         btnRename.Enabled = btnDelete.Enabled = !readOnly && !p.BuiltIn;
         btnReset.Enabled = !readOnly && p.BuiltIn;
-        chkCycle.Text = $"In hotkey cycle ({app.HotkeyText})";
+        chkCycle.Text = $"In hotkey cycle ({app.HotkeyText.Replace(" ", "")})";
         chkCycle.Checked = p.IsInCycle;
         chkCycle.Enabled = !readOnly;
         if (readOnly) Say("Read-only: changes can't be made on this laptop right now.", Theme.Warn);
@@ -396,11 +396,8 @@ public sealed class ProfilesForm : Form, IFitsHeight
         {
             if (!editor.IsDragging) editor.Speeds = curve;
             editor.Dimmed = readOnly || failsafeHolds || !fansWritable;
-            // Locked: say why, and where it can be unlocked, right where the user tried.
-            editor.LockedClickable = readOnly && app.NeedsSetUp;
-            editor.OverlayText = readOnly && app.NeedsSetUp ? "Fan curves are locked until this laptop is set up. Click here to set it up (a few minutes)."
-                : readOnly && !app.IsAdmin ? "Fan curves are locked: Wyvern Center isn't running as administrator."
-                : readOnly ? "Fan curves are locked: changes can't be made on this laptop right now (see Settings → This laptop)."
+            // Locked: say why, right where the user tried.
+            editor.OverlayText = readOnly ? app.WhyReadOnly ?? "Fan curves can't be changed right now."
                 : failsafeHolds && fansWritable ? "Thermal failsafe: fans at maximum until it cools down."
                 : !fansWritable ? "Fan curves can't be set on this model yet: the firmware controls the fans." : null;
         }

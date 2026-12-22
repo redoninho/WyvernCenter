@@ -11,6 +11,9 @@ public static class ScreenArea
 {
     public static Rectangle Usable(Screen screen)
     {
+#if DEBUG
+        if (Demo.FakeScreen is { } pretend) return pretend;
+#endif
         var area = screen.WorkingArea;
         try
         {

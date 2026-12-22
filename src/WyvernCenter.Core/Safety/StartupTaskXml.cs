@@ -9,7 +9,8 @@ namespace WyvernCenter.Core.Safety;
 /// </summary>
 public static class StartupTaskXml
 {
-    public static string Build(string exePath, string userName, string userSid) =>
+    /// <param name="userSid">Not the account's name: that can change, and work accounts' names aren't always found.</param>
+    public static string Build(string exePath, string userSid) =>
         $"""
         <?xml version="1.0" encoding="UTF-16"?>
         <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -19,7 +20,7 @@ public static class StartupTaskXml
           <Triggers>
             <LogonTrigger>
               <Enabled>true</Enabled>
-              <UserId>{SecurityElement.Escape(userName)}</UserId>
+              <UserId>{SecurityElement.Escape(userSid)}</UserId>
             </LogonTrigger>
           </Triggers>
           <Principals>

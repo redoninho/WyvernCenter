@@ -25,8 +25,6 @@ public sealed class AppSettings
     public bool AutoMode { get; set; }
     /// <summary>Which profile Auto mode uses per activity, on the charger and on battery.</summary>
     public WyvernCenter.Core.Features.AutoProfiles? AutoProfiles { get; set; }
-    /// <summary>The EC firmware the user allowed experimental changes on (unconfirmed model); bound to that firmware.</summary>
-    public string? ExperimentalFirmware { get; set; }
     /// <summary>
     /// What Wyvern learned about this laptop's fans in normal use (RPM per curve value, whether the firmware follows
     /// the curve, per MSI level); bound to its firmware. Replaces 0.5.7's "FanCalibration" (an older settings file's
@@ -41,21 +39,23 @@ public sealed class AppSettings
     public int? ChargeLimit { get; set; }
     /// <summary>The NVIDIA GPU's limits, read once (reading them wakes the GPU). Null until found.</summary>
     public GpuLimits? GpuLimits { get; set; }
-    /// <summary>Windows' power mode before Wyvern Center first changed it (Restore puts it back).</summary>
+    /// <summary>Before 0.6.2: one original power mode for both power sources; moved to <see cref="PowerModeOriginals"/>.</summary>
     public PowerOverlay? OriginalPowerMode { get; set; }
     /// <summary>Ask GitHub at start-up and once a day whether a newer release is out (only Wyvern's version number is sent).</summary>
     public bool CheckForUpdates { get; set; } = true;
     /// <summary>When the last update check got an answer (local time, shown in Settings).</summary>
     public DateTime? LastUpdateCheck { get; set; }
-    /// <summary>The release tag the tray already announced, so each new version is announced once.</summary>
-    public string? UpdateAnnounced { get; set; }
+    /// <summary>The release tag the user chose to skip in the update window.</summary>
+    public string? UpdateSkipped { get; set; }
+    /// <summary>When the update window last came up (local time): once a day at most.</summary>
+    public DateTime? UpdateShownAt { get; set; }
     /// <summary>UI scale in percent (70–125), like D-Helper.</summary>
     public int UiScale { get; set; } = 100;
-    /// <summary>Profile hotkey: RegisterHotKey modifiers and virtual key (default Ctrl + Alt + P).</summary>
-    public uint HotkeyModifiers { get; set; } = HotkeyWindow.ModControl | HotkeyWindow.ModAlt;
-    public int HotkeyKey { get; set; } = 0x50;
+    /// <summary>Profile hotkey: RegisterHotKey modifiers and virtual key (default Ctrl + Alt + Shift + P).</summary>
+    public uint HotkeyModifiers { get; set; } = HotkeyDefaults.Profile.Modifiers;
+    public int HotkeyKey { get; set; } = HotkeyDefaults.Profile.Key;
 
-    /// <summary>In-game overlay: shown, background opacity (0–90 %), corner (0 TL, 1 TR, 2 BL, 3 BR), lines, hotkey (Ctrl + Alt + O).</summary>
+    /// <summary>In-game overlay: shown, background opacity (0–90 %), corner (0 TL, 1 TR, 2 BL, 3 BR), lines, hotkey (Ctrl + Alt + Shift + O).</summary>
     public bool OverlayOn { get; set; }
     public int OverlayOpacity { get; set; } = 45;
     public int OverlayCorner { get; set; }
@@ -65,13 +65,43 @@ public sealed class AppSettings
     public bool OverlaySys { get; set; } = true;
     public bool OverlayPower { get; set; } = true;
     public bool OverlayGraph { get; set; } = true;
-    public uint OverlayHotkeyModifiers { get; set; } = HotkeyWindow.ModControl | HotkeyWindow.ModAlt;
-    public int OverlayHotkeyKey { get; set; } = 0x4F;
+    public uint OverlayHotkeyModifiers { get; set; } = HotkeyDefaults.Overlay.Modifiers;
+    public int OverlayHotkeyKey { get; set; } = HotkeyDefaults.Overlay.Key;
+    /// <summary>The default hotkeys were checked once against this keyboard (a combination that types a letter was replaced).</summary>
+    public bool HotkeysSettled { get; set; }
+    /// <summary>That check replaced this hotkey, and Settings hasn't shown it yet.</summary>
+    public bool ProfileHotkeyMoved { get; set; }
+    public bool OverlayHotkeyMoved { get; set; }
+
+    /// <summary>The note that the saved original settings were damaged was shown.</summary>
+    public bool LostOriginalsTold { get; set; }
+
+    /// <summary>What is known about custom fan curves on this laptop (which mode works, where they aren't followed); bound to its firmware.</summary>
+    public WyvernCenter.Core.Features.FanMemory? FanMemory { get; set; }
+    /// <summary>The Start-menu shortcut was made (or was there already): never made again, so deleting it sticks.</summary>
+    public bool StartMenuShortcutMade { get; set; }
+    /// <summary>Windows' power mode for the charger and for battery, each from before Wyvern first changed it.</summary>
+    public WyvernCenter.Core.Features.PowerModeOriginals? PowerModeOriginals { get; set; }
+    /// <summary>
+    /// The user switched "Allow changes" off. Control is on unless they did: up to 0.6.1 an unknown model needed an
+    /// opt-in ("ExperimentalFirmware", ignored now), so an older file without this means on.
+    /// </summary>
+    public bool ChangesOff { get; set; }
+    /// <summary>What the last finished calibration found; null until one has finished.</summary>
+    public WyvernCenter.Core.Verify.CalibrationRecord? Calibration { get; set; }
+    /// <summary>The firmware a calibration was last started on, saved before it starts: it never starts by itself twice.</summary>
+    public string? CalibrationStartedOn { get; set; }
+    /// <summary>The firmware on which the user closed the "Calibrate my laptop" line.</summary>
+    public string? CalibrationHiddenOn { get; set; }
+    /// <summary>The firmware on which the owner said the keyboard light doesn't change (its buttons are hidden).</summary>
+    public string? KeyboardLightDeadOn { get; set; }
 
     // v0.2.0 fields, read once for migration and then dropped from the file.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Mode { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ModeOnAc { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ModeOnBattery { get; set; }
+    /// <summary>Up to 0.6.1: the firmware of an opt-in. Only tells whose originals an old snapshot file holds.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ExperimentalFirmware { get; set; }
 
     public static AppSettings Load()
     {
@@ -118,7 +148,13 @@ public static class StartupTask
     /// <summary>The task's earlier names (MSI-Helper, M-Helper).</summary>
     private static readonly string[] LegacyTaskNames = { "MSI-Helper", "M-Helper" };
 
-    public static bool IsEnabled() => Schtasks("/Query", "/TN", TaskName) == 0 || LegacyTaskNames.Any(n => Schtasks("/Query", "/TN", n) == 0);
+    /// <summary>False when Wyvern runs under another account than the person signed in: it would never start for them.</summary>
+    private static readonly Lazy<bool> WorksHere = new(() => SessionUser.CanStartAtSignIn(WindowsIdentity.GetCurrent().User?.Value, SessionUser.Sid()));
+
+    /// <summary>Wyvern starts when the person at this desktop signs in.</summary>
+    public static bool IsEnabled() => Exists() && WorksHere.Value;
+
+    private static bool Exists() => Schtasks("/Query", "/TN", TaskName) == 0 || LegacyTaskNames.Any(n => Schtasks("/Query", "/TN", n) == 0);
 
     /// <summary>
     /// Replaces a startup task from before the rename (pointing at Program Files\M-Helper) with the new one, then
@@ -163,8 +199,11 @@ public static class StartupTask
         if (!enabled)
         {
             foreach (var n in LegacyTaskNames) Schtasks("/Delete", "/TN", n, "/F");
-            return Schtasks("/Delete", "/TN", TaskName, "/F") == 0 || !IsEnabled() ? null : "Could not remove the startup task.";
+            return Schtasks("/Delete", "/TN", TaskName, "/F") == 0 || !Exists() ? null : "Could not remove the startup task.";
         }
+        if (!WorksHere.Value)
+            return "Wyvern Center can't start by itself on this Windows account. It needs an administrator, and you opened it with a different " +
+                   "account's password, which Windows can't ask for while you sign in.\n\nOpen it yourself after signing in, or use an administrator account.";
         string exe;
         try { exe = SecureStorage.Install(); }
         catch (Exception ex) { return ex.Message; }
@@ -209,7 +248,7 @@ public static class StartupTask
         var file = Path.Combine(SecureStorage.InstallDir, "startup-task.xml");
         try
         {
-            File.WriteAllText(file, StartupTaskXml.Build(exe, me.Name, me.User!.Value), Encoding.Unicode);
+            File.WriteAllText(file, StartupTaskXml.Build(exe, me.User!.Value), Encoding.Unicode);
             return Schtasks("/Create", "/TN", TaskName, "/XML", file, "/F") == 0;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -237,7 +276,7 @@ public static class StartupTask
         using var p = Process.Start(psi)!;
         var output = p.StandardOutput.ReadToEndAsync();
         _ = p.StandardError.ReadToEndAsync();
-        p.WaitForExit(10000);
+        if (!p.WaitForExit(10000)) return (-1, ""); // still busy (a slow sign-in): asking for its exit code would throw
         return (p.ExitCode, output.Wait(1000) ? output.Result : "");
     }
 }

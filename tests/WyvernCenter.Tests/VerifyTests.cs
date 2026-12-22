@@ -34,10 +34,7 @@ public class VerifyTests : IDisposable
         var (ec, _, _) = Wmi2Laptop();
         var plan = VerifyPlan.For(ec, maxCoolingAvailable: false);
         Assert.Equal("sensors", plan[0].Id);
-        Assert.True(plan.TakeWhile(s => s.Kind is not (StepKind.Change or StepKind.Measure)).Count() > 1);
-        Assert.All(plan.SkipWhile(s => s.Kind is not (StepKind.Change or StepKind.Measure)), s => Assert.True(s.Kind is StepKind.Change or StepKind.Measure));
-        Assert.Equal(new[] { "kbdChange", "modeMeasure", "boostChange", "chargeChange" },
-            plan.Where(s => s.Kind is StepKind.Change or StepKind.Measure).Select(s => s.Id));
+        Assert.Equal(new[] { "sensors", "kbdChange", "modeMeasure", "boostChange", "chargeChange" }, plan.Select(s => s.Id));
 
         var gf63 = new EcController(ProfileCatalog.Match("16R5EMS1.102"), new EcAccess(new FakeScm()),
             new SnapshotStore(Path.Combine(_dir, "g.json")), new WriteLog(Path.Combine(_dir, "g.txt")), canWrite: true, canTest: true);
@@ -117,21 +114,6 @@ public class VerifyTests : IDisposable
         var (ec, _, _) = Wmi2Laptop(canTest: false);
         Assert.False(new VerifySession(ec).Begin());
         Assert.False(ec.Testing);
-    }
-
-    [Fact]
-    public void Observe_CountsEachNewValue()
-    {
-        var (ec, fw, _) = Wmi2Laptop();
-        var session = new VerifySession(ec);
-        session.Track("kbdBacklight");
-        fw.Ram[0xD3] = 0x83;
-        session.Track("kbdBacklight");
-        session.Track("kbdBacklight");
-        fw.Ram[0xD3] = 0x80;
-        session.Track("kbdBacklight");
-        Assert.Equal(2, session.Changes("kbdBacklight"));
-        Assert.Equal("seen 2 → 3 → 0 (2 changes)", session.ObservedNote("kbdBacklight"));
     }
 
     [Fact]

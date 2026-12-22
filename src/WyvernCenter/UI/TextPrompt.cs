@@ -14,8 +14,6 @@ public static class TextPrompt
             MinimizeBox = false,
             ShowInTaskbar = false,
             StartPosition = FormStartPosition.CenterParent,
-            AutoScaleDimensions = new SizeF(96F, 96F),
-            AutoScaleMode = AutoScaleMode.Dpi,
             BackColor = Theme.FormBack,
             ForeColor = Theme.ForeMain,
             Font = Theme.UiFont(10.5f),
@@ -36,6 +34,9 @@ public static class TextPrompt
         var cancel = new RButton { Text = "Cancel", DialogResult = DialogResult.Cancel, Bounds = new Rectangle(form.ClientSize.Width - pad - bw, top, bw, bh) };
         var ok = new RButton { Text = "OK", DialogResult = DialogResult.OK, BorderColor = Theme.Accent, Activated = true, Bounds = new Rectangle(cancel.Left - Theme.S(8) - bw, top, bw, bh) };
         form.Controls.AddRange(new Control[] { caption, box, ok, cancel });
+        // Last: set earlier, Windows Forms scales the still empty window and leaves the controls at 100 %.
+        form.AutoScaleDimensions = new SizeF(96F, 96F);
+        form.AutoScaleMode = AutoScaleMode.Dpi;
         form.AcceptButton = ok;
         form.CancelButton = cancel;
         form.HandleCreated += (_, _) => Theme.DarkTitleBar(form.Handle);

@@ -19,9 +19,9 @@ public readonly record struct Sensors(int? CpuTemp, int? CpuFan, int? GpuTemp, i
 /// Owns the hardware objects, tray icon, timers and power events. Every hardware job runs on one ordered
 /// <see cref="HardwareQueue"/>; the UI only reads cached values, so it never waits on hardware.
 /// </summary>
-public sealed class AppController : ApplicationContext
+public sealed partial class AppController : ApplicationContext
 {
-    public const string Version = "0.6.1";
+    public const string Version = "0.6.2";
 
     public AppSettings Settings { get; }
     public EcController Ec { get; }
@@ -35,8 +35,8 @@ public sealed class AppController : ApplicationContext
     private readonly Wmi2Ec? wmi2;
     // MSI's Dragon Center service (battery limit on WMI v1 laptops); does nothing until the user switches it on.
     private readonly WyvernCenter.Core.Bridge.MsiServiceBridge? bridge;
-    /// <summary>The user allowed changes on this unconfirmed model (Settings → This laptop).</summary>
-    public bool ExperimentalOn { get; }
+    /// <summary>Why nothing can be changed on this laptop; null when control is on (<see cref="ControlPolicy"/>).</summary>
+    public string? WhyReadOnly { get; }
     private readonly string? systemModel = SystemModel();
     private readonly IScmTransport scmTransport;
     public bool IsAdmin { get; }
@@ -45,10 +45,9 @@ public sealed class AppController : ApplicationContext
     private readonly WindowsServiceControl serviceControl = new();
     public string Status { get; private set; } = "";
     public bool FailsafeEngaged => failsafe.Engaged;
-    public string? DisplayDevice { get; }
-    public int[] RefreshRates { get; } = Array.Empty<int>();
+    public string? DisplayDevice { get; private set; }
+    public int[] RefreshRates { get; private set; } = Array.Empty<int>();
     public Sensors LastSensors { get; private set; }
-    public bool CanRestore { get; private set; }
     /// <summary>True while an action the user started is running (not background checks).</summary>
     public bool Busy => Volatile.Read(ref userJobs) > 0;
     private int userJobs;
@@ -106,7 +105,7 @@ public sealed class AppController : ApplicationContext
         if (demo) systemModel = "MSI laptop"; // the simulated laptop isn't this PC's model
 #endif
         log = new WriteLog(Path.Combine(AppSettings.Dir, "log.txt"));
-        cpu = new WindowsCpuPower(Path.Combine(AppSettings.Dir, "cpu-originals.json"));
+        cpu = new WindowsCpuPower(CpuOriginalsFile);
 
         ModelProfile? profile = null;
         IScmTransport scm = new UnavailableScm();
@@ -119,37 +118,11 @@ public sealed class AppController : ApplicationContext
             FirmwareId = simulated.Firmware;
         }
 #endif
-        if (!demo) try
+        if (!demo)
         {
-            // SCM0 (WMI v1 laptops): MSI's root\WMI classes first, the proven route on the GF63. Those classes come from
-            // MSI's software, so without it the same firmware blocks are opened by GUID.
-            scm = new WmiScmTransport();
-            FirmwareId = WyvernCenter.Core.Profile.FirmwareId.Parse(scm.ReadAll(ScmClass.Software));
-        }
-        catch (Exception ex)
-        {
-            notFound = ex.Message;
-            scm = new UnavailableScm();
-            var byGuid = new GuidScmTransport();
-            if (IsAdmin && byGuid.Present())
-            {
-                log.Append("SCM0: MSI's WMI classes are missing; using the firmware GUIDs");
-                scm = byGuid;
-                try { FirmwareId = WyvernCenter.Core.Profile.FirmwareId.Parse(scm.ReadAll(ScmClass.Software)); }
-                catch (Exception ex2) { notFound = ex2.Message; }
-            }
-            else byGuid.Dispose();
-        }
-        if (!demo && FirmwareId == "" && IsAdmin && GuidWmi2Transport.TryOpen(log.Append) is { } transport)
-        {
-            // WMI v2 (11th gen+): the firmware's MSI_ACPI GUID, read-only in this version.
-            if (Wmi2Ec.Detect(transport, log.Append) is { } detected)
-            {
-                wmi2 = detected;
-                Interface = FirmwareInterface.Wmi2;
-                FirmwareId = detected.Firmware != "" ? detected.Firmware : "WMI2 (firmware not reported)";
-            }
-            else transport.Dispose();
+            var found = DetectFirmware(startHidden);
+            (FirmwareId, Interface, wmi2, notFound) = (found.Id, found.Interface, found.Wmi2, found.Problem);
+            scm = found.Scm ?? scm;
         }
         if (FirmwareId != "")
         {
@@ -161,21 +134,9 @@ public sealed class AppController : ApplicationContext
         // What earlier runs learned about this laptop's fans (kept per firmware: another firmware may behave otherwise).
         fanObserver = new FanObserver(Settings.FanLearning is { } learned && learned.Firmware == FirmwareId
             ? learned : new FanLearning { Firmware = FirmwareId });
-        // Changes on an unconfirmed model only after the user allowed them for this exact firmware.
-        ExperimentalOn = Support is ModelSupport.SameBoard or ModelSupport.Generic && FirmwareId != ""
-            && Settings.ExperimentalFirmware == FirmwareId;
+        WhyReadOnly = ControlPolicy.WhyNot(FirmwareId == "" ? ModelSupport.None : Support, IsAdmin, SecureStorage.Ready, FirmwareWritable, Settings.ChangesOff);
         if (storageWarning is not null) Status = storageWarning;
-        else if (!FirmwareWritable)
-            Status = $"This laptop uses MSI's firmware interface v{wmi2!.Major}, which Wyvern hasn't checked yet: monitoring only. Sending a report helps add it.";
-        if (Status == "")
-            Status = Support switch
-            {
-                ModelSupport.SameBoard when ExperimentalOn => $"Experimental: firmware {FirmwareId} isn't confirmed yet; changes are allowed.",
-                ModelSupport.Generic when ExperimentalOn => "Set up on this laptop: changes are allowed (generic MSI support).",
-                ModelSupport.SameBoard => $"Firmware {FirmwareId} isn't confirmed yet: monitoring only (Settings → This laptop).",
-                ModelSupport.Generic => "This MSI model has no profile yet: monitoring only (Settings → This laptop).",
-                _ => "",
-            };
+        if (Status == "") Status = WhyReadOnly ?? "";
 
         // Fail closed: without a trusted place for the snapshot and log, no hardware writes.
         if (IsAdmin && SecureStorage.Ready && !demo)
@@ -189,9 +150,10 @@ public sealed class AppController : ApplicationContext
         if (IsAdmin && Interface == FirmwareInterface.Scm)
             bridge = new WyvernCenter.Core.Bridge.MsiServiceBridge(log.Append,
                 SecureStorage.Ready ? Path.Combine(AppSettings.Dir, "msi-service-revert.txt") : null) { Enabled = Settings.UseMsiService };
-        Ec = new EcController(profile, new EcAccess(scm, wmi2, bridge), new SnapshotStore(Path.Combine(AppSettings.Dir, "snapshot.json")), log,
-            canWrite: IsAdmin && SecureStorage.Ready && (Support == ModelSupport.Supported || ExperimentalOn) && FirmwareWritable,
+        Ec = new EcController(profile, new EcAccess(scm, wmi2, bridge), OpenSnapshot(), log,
+            canWrite: WhyReadOnly is null,
             canTest: IsAdmin && SecureStorage.Ready);
+        Ec.Attempted += writeHistory.Add;
         // WMI v2 writes are on only where the controller may write at all (and inside the wizard's test session).
         if (wmi2 is not null) wmi2.WritesEnabled = !Ec.ReadOnlyMode;
         if (Settings.Profiles is null && (Settings.Mode ?? Settings.ModeOnAc ?? Settings.ModeOnBattery) is not null)
@@ -209,6 +171,7 @@ public sealed class AppController : ApplicationContext
         SaveProfiles();
         failsafeCooling = new FailsafeCooling(Ec);
         coolingHold = new CoolingHold(failsafeCooling);
+        SetUpFanWatch();
         monitor = new SystemMonitor(new EcSensors(Ec), cpuCounters, new GpuWhenWatched(this, nvml), new WindowsBattery(), new WindowsMemory());
         gpuClock = new GpuClockState(nvml);
         gpuWatcher = new GpuWatcher(nvml);
@@ -220,8 +183,8 @@ public sealed class AppController : ApplicationContext
         chargeTimer.Tick += (_, _) => ChargeTick();
         chargeTimer.Start();
 
-        DisplayDevice = WyvernCenter.Core.Features.DisplayRefresh.InternalDisplay();
-        if (DisplayDevice is not null) RefreshRates = WyvernCenter.Core.Features.DisplayRefresh.SupportedRates(DisplayDevice);
+        FindInternalDisplay();
+        SystemEvents.DisplaySettingsChanged += (_, _) => Post(OnDisplayChanged);
 
         var menu = new ContextMenuStrip { Renderer = new DarkMenuRenderer() };
         tray = new NotifyIcon { Text = "Wyvern Center", ContextMenuStrip = menu, Visible = !demo };
@@ -233,6 +196,7 @@ public sealed class AppController : ApplicationContext
         };
         UpdateTrayIcon();
 
+        StartUndo(); // its put-back is the first thing written: queued before any profile, test or failsafe tick
         failsafeTimer = new System.Threading.Timer(_ => RunFailsafe(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         // Shutdown, restart or sign-out during a top-up: put the EC back to the user's limit first, or the laptop would
@@ -258,6 +222,7 @@ public sealed class AppController : ApplicationContext
         if (Settings.AutoMode && (Store.ActiveId is null || Ec.ReadOnlyMode)) Settings.AutoMode = false; // nothing picked = Auto off too
         if (Settings.AutoMode) StartAuto();
         ProfilesChanged += RebuildMain;
+        SettleHotkeys();
         hotkey.Pressed += CycleProfile;
         if (!demo) RegisterHotkey();
         overlayHotkey.Pressed += ToggleOverlay;
@@ -268,29 +233,21 @@ public sealed class AppController : ApplicationContext
         // One short use of MSI's service at start, if switched on: read the charge limit and put it back if it was lost.
         hw.Enqueue(() => { RefreshCacheNow(includeBridge: Settings.UseMsiService); ReapplyChargeLimit(); Notify(); });
 
-        tray.BalloonTipClicked += (_, _) => { if (balloonIsUpdate) ShowSettings(); else if (balloonIsSetUp) ShowVerify(); };
-        // A laptop without a profile does nothing useful until it is set up: say so at every start, not only in the window.
-        if (NeedsSetUp && !demo)
-            Post(() =>
-            {
-                balloonIsSetUp = true;
-                tray.ShowBalloonTip(10000, "Wyvern Center needs a quick set-up", "This laptop model isn't set up yet, so nothing can be changed. Click here: it takes a few minutes.", ToolTipIcon.Info);
-            });
         // Once, after updating to the version with MSI's fan-curve rule on every model: say what changed, where curves run.
-        if (!demo && !Settings.FanRuleNoticeShown && !Ec.ReadOnlyMode && FanCurveRules.Writable(Ec.Profile))
+        if (!demo && !Settings.FanRuleNoticeShown && Store.ActiveId is not null && !Ec.ReadOnlyMode && FanCurveRules.Writable(Ec.Profile))
             Post(() =>
             {
                 Settings.FanRuleNoticeShown = true;
                 Settings.Save();
-                balloonIsUpdate = balloonIsSetUp = false;
                 tray.ShowBalloonTip(10000, "Fan curves",
                     "Wyvern now sets your profile's fan curve on this laptop, across MSI's full range (0-150), and also above the " +
                     "firmware's last temperature step. Change it in Edit profile; Restore original settings puts the laptop's own back.",
                     ToolTipIcon.Info);
             });
+        Post(UpAndRunning); // before the clean-up below: older versions stay until this one runs
         if (CanUpdate)
         {
-            ThreadPool.QueueUserWorkItem(_ =>
+            Post(() => ThreadPool.QueueUserWorkItem(_ =>
             {
                 // From a version folder: the launcher goes to its fixed place first, the startup task follows, then the
                 // older copies can go.
@@ -303,7 +260,8 @@ public sealed class AppController : ApplicationContext
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Append("launcher not installed: " + ex.Message); }
                 if (SecureStorage.RunningInstalled && StartupTask.FollowRunningCopy() is { } moved) log.Append(moved);
                 UpdateInstaller.CleanUp(SecureStorage.InstallDir, UpdateStaging, SecureStorage.RunningInstalled ? SecureStorage.RunningDir : null, launcherInPlace);
-            });
+                if (launcherInPlace) AddToStartMenuOnce();
+            }));
             updateTimer.Tick += (_, _) => UpdateTick();
             updateTimer.Start();
         }
@@ -317,7 +275,6 @@ public sealed class AppController : ApplicationContext
     /// <summary>First check a minute after start-up, then the timer looks hourly and checks once a day.</summary>
     private readonly System.Windows.Forms.Timer updateTimer = new() { Interval = 60_000 };
     private DateTime lastUpdateCheckUtc = DateTime.MinValue;
-    private bool balloonIsUpdate;
 
     /// <summary>Only the published single-file build, elevated, with the admin-only data folder, may replace itself.</summary>
     public bool CanUpdate => IsAdmin && SecureStorage.Ready && SecureStorage.IsPublished;
@@ -334,6 +291,7 @@ public sealed class AppController : ApplicationContext
     {
         updateTimer.Interval = 3_600_000;
         if (Settings.CheckForUpdates && DateTime.UtcNow - lastUpdateCheckUtc >= TimeSpan.FromHours(24)) _ = CheckForUpdate(manual: false);
+        else OfferUpdate();
     }
 
     public void SetCheckForUpdates(bool on)
@@ -358,13 +316,6 @@ public sealed class AppController : ApplicationContext
             {
                 UpdateAvailable = release;
                 SetUpdateStatus($"Version {release.Version.ToString(3)} is available.", false);
-                if (Settings.UpdateAnnounced != release.Tag && !quitting)
-                {
-                    Settings.UpdateAnnounced = release.Tag;
-                    balloonIsUpdate = true;
-                    tray.ShowBalloonTip(8000, "Wyvern Center update",
-                        $"Version {release.Version.ToString(3)} is out. Click here (or Settings → Updates) to install it.", ToolTipIcon.Info);
-                }
             }
             else
             {
@@ -386,6 +337,7 @@ public sealed class AppController : ApplicationContext
             UpdateBusy = false;
             Notify();
         }
+        if (!manual) OfferUpdate(); // in Settings the Update button is right there
     }
 
     /// <summary>
@@ -405,26 +357,16 @@ public sealed class AppController : ApplicationContext
             var staged = await downloader.DownloadAsync(release, UpdateStaging, progress, CancellationToken.None);
             if (quitting) return; // quit during the download: never install behind the user's back
             SetUpdateStatus($"Installing {version}…", false);
-            // The new version goes in its own folder next to this one; the startup task moves to it.
+            // The new version goes in its own folder next to this one, which stays until the new one runs.
             var running = SecureStorage.RunningInstalled ? SecureStorage.RunningDir : null;
             var target = await Task.Run(() => UpdateInstaller.Place(staged, SecureStorage.InstallDir, release.Version, running));
+            SetUpdateStatus($"Starting {version}…", false);
+            if (await Task.Run(() => StartNewVersion(target)) is { } problem)
+                throw new IOException($"{version} couldn't be started ({problem}). This version stays.");
             // With the launcher in place the startup task already starts "the newest version"; only a task that still
             // names a version folder has to move.
             var taskMoved = !File.Exists(UpdateInstaller.LauncherPath(SecureStorage.InstallDir)) && await Task.Run(() => StartupTask.PointAt(target));
             log.Append($"update: {Version} -> {version} installed at {target}" + (taskMoved ? " (startup task follows it)" : ""));
-            try
-            {
-                var psi = new System.Diagnostics.ProcessStartInfo(target) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(target)! };
-                psi.ArgumentList.Add("--after-update");
-                UpdateInstaller.ScrubRuntimeSettings(psi);
-                System.Diagnostics.Process.Start(psi)?.Dispose();
-            }
-            catch (Exception ex)
-            {
-                if (taskMoved && SecureStorage.RunningInstalled) StartupTask.PointAt(Environment.ProcessPath!);
-                try { UpdateInstaller.Remove(target); } catch { }
-                throw new IOException("the new version couldn't be started (" + ex.Message + "); this one stays.");
-            }
             Quit();
         }
         catch (Exception ex)
@@ -440,7 +382,6 @@ public sealed class AppController : ApplicationContext
     public void AnnounceUpdated()
     {
         log.Append("update: now running " + Version);
-        balloonIsUpdate = false;
         tray.ShowBalloonTip(5000, "Wyvern Center", $"Updated to version {Version}.", ToolTipIcon.Info);
     }
 
@@ -465,8 +406,28 @@ public sealed class AppController : ApplicationContext
     public void ShowMain()
     {
         if (main is null || main.IsDisposed) main = new MainForm(this);
+#if DEBUG
+        if (Demo.Unseen) Present(main); else
+#endif
         main.ShowNearTray();
+        OfferCalibration();
     }
+
+    /// <summary>Shows a window in front (unseen while the demo takes its pictures).</summary>
+    private static void Present(Form f, bool activate = true)
+    {
+#if DEBUG
+        if (Demo.Unseen) { Demo.ShowUnseen(f, load: true); return; }
+#endif
+        f.Show();
+        if (activate) f.Activate();
+    }
+
+#if DEBUG
+    internal MainForm? DemoMain => main;
+    internal CalibrateForm? DemoCalibration => calibrateForm;
+    internal bool DemoCheckRunning => checkRunning;
+#endif
 
     private ProfilesForm? profilesForm;
 
@@ -502,13 +463,14 @@ public sealed class AppController : ApplicationContext
     /// any of Wyvern Center's other windows already there. With <paramref name="matchHeight"/> the window takes the main
     /// window's height (it lays itself out for it). Without the main window open, the same spot by the tray.
     /// </summary>
-    private void PlaceBeside(Form f, bool matchHeight)
+    internal void PlaceBeside(ScrollForm f, bool matchHeight)
     {
         const int gap = 10;
         var anchor = main is { IsDisposed: false, Visible: true } m ? m.Bounds : (Rectangle?)null;
         var area = ScreenArea.Usable(anchor is { } a ? Screen.FromRectangle(a) : Screen.PrimaryScreen!);
         if (matchHeight && anchor is { } mh && f is IFitsHeight fits) fits.FitHeight(Math.Min(mh.Height, area.Height));
-        else if (matchHeight && f is IFitsHeight fitsArea) fitsArea.FitHeight(Math.Min(area.Height - 2 * gap, Theme.S(900)));
+        else if (matchHeight && f is IFitsHeight fitsArea) fitsArea.FitHeight(Math.Min(area.Height - 2 * gap, f.LogicalToDeviceUnits(Theme.S(900))));
+        f.FitTo(area);
         var right = anchor?.Left - gap ?? area.Right - gap;
         var top = anchor?.Top ?? Math.Max(area.Top + gap, area.Bottom - gap - f.Height);
         var others = new Form?[] { profilesForm, monitorForm, settingsForm }
@@ -541,7 +503,7 @@ public sealed class AppController : ApplicationContext
         main = null;
         if (!visible) return;
         main = new MainForm(this) { Location = location };
-        main.Show();
+        Present(main, activate: false);
     }
 
     private MonitorForm? monitorForm;
@@ -595,7 +557,8 @@ public sealed class AppController : ApplicationContext
         {
             if (!Ec.IsAvailable("chargeLimit")) return;
             if (chargeTopUp.Next(target, battery, onAc, charging) is not int write) return;
-            var r = Ec.Set("chargeLimit", write);
+            // Raised only for now: noted first, so it goes back even if Wyvern is stopped meanwhile.
+            var r = write == target ? Ec.Set("chargeLimit", write) : Ec.SetTemporary("charge", "chargeLimit", write);
             log.Append($"charge top-up: battery {battery}%, limit {target}%, EC limit {write}%: {r.Message}");
             if (!r.Ok) chargeTopUp.WriteFailed(write, target);
         });
@@ -639,8 +602,8 @@ public sealed class AppController : ApplicationContext
     public void RefreshCache(bool includeBridge = false) => hw.Enqueue(() => { RefreshCacheNow(includeBridge); Notify(); });
 
     /// <summary>The keyboard-light byte really is a light level on this laptop (see <see cref="EcController.Fits"/>).</summary>
-    public bool KeyboardLightFits { get => keyboardLightFits; private set => keyboardLightFits = value; }
-    private volatile bool keyboardLightFits = true;
+    public bool KeyboardLightFits => keyboardByteFits && Settings.KeyboardLightDeadOn != FirmwareId && !NotOnThisLaptop("kbdBacklight");
+    private volatile bool keyboardByteFits = true;
 
     private void RefreshCacheNow(bool includeBridge = false)
     {
@@ -652,10 +615,10 @@ public sealed class AppController : ApplicationContext
             cache[n] = Ec.TryGet(n);
         }
         // An RGB keyboard: the byte holds something else, so no level is shown and no buttons or test steps offered.
-        KeyboardLightFits = Ec.Fits("kbdBacklight");
+        keyboardByteFits = Ec.Fits("kbdBacklight");
         if (!KeyboardLightFits) cache["kbdBacklight"] = null;
         MsiApps = MsiServices.Installed(serviceControl, MsiServices.Known);
-        CanRestore = Ec.CanRestore;
+        RefreshCanRestore();
     }
 
     /// <summary>Windows that show live data register here; sampling runs every second only while one is open.</summary>
@@ -781,13 +744,19 @@ public sealed class AppController : ApplicationContext
     }
 
     /// <summary>Puts a profile in use without touching Auto mode (start-up, wake, edits, Auto mode itself).</summary>
-    private void ApplyProfile(string id)
+    /// <param name="again">Setting the same profile again by itself (see <see cref="SettingsWatch"/>), not a new choice.</param>
+    private void ApplyProfile(string id, bool again = false)
     {
         if (Ec.ReadOnlyMode) return; // read-only means no writes at all, Windows settings included
+        if (!again)
+        {
+            watch.NewChoice();
+            StopCheck("you changed a setting");
+        }
         var p = Store.Get(id).Clone();
         Store.ActiveId = id;
         applied = p;
-        if (Settings.OriginalPowerMode is null && overlay.Get() is { } before) Settings.OriginalPowerMode = before; // for Restore
+        RememberPowerMode(OnCharger); // for Restore
         SaveProfiles();
         RunHw(p.Name, () =>
         {
@@ -802,7 +771,9 @@ public sealed class AppController : ApplicationContext
                 holdFans = coolingHold.Active;
                 byUser = coolingHold.User && !coolingHold.Thermal;
                 if (holdFans) coolingHold.UserChangedFans();
+                fanWatch.Remedy.Restart(DateTime.Now); // under way or not: the fans start over with this profile
                 results = applier.Apply(p, skipFans: holdFans).ToList();
+                ProfileApplied(results, holdFans);
             }
             // The applier wrote this profile's own clock cap: the governor's is gone. If that step failed, keep it
             // tracked so the next temperature tick puts the profile's cap back (or starts over from it).
@@ -813,7 +784,7 @@ public sealed class AppController : ApplicationContext
                 tempCapPlan = null;
             }
             else if (tempCapWritten is not null) tempCapActive = true;
-            if (SyncGpuClock(Ec.TryGet("gpuTemp")))
+            if (SyncGpuClock(GpuTemp.FromEc(Ec.TryGet("gpuTemp"))))
                 results.Add(gpuClock.LastResult switch
                 {
                     GpuWrite.Ok => new SetResult("gpuClock", SetOutcome.Ok, ProfileText.GpuClockLabel(p.GpuMaxClockMhz)),
@@ -937,7 +908,7 @@ public sealed class AppController : ApplicationContext
     public void CycleProfile()
     {
         popup ??= new ProfilePopup();
-        if (Ec.ReadOnlyMode) { popup.ShowMessage(null, "Read-only", "Run Wyvern Center as administrator to switch profiles."); return; }
+        if (Ec.ReadOnlyMode) { popup.ShowMessage(null, "Profile not switched", WhyReadOnly ?? "Nothing can be changed right now."); return; }
         if (Store.NextInCycle(Store.ActiveId) is not { } id) { popup.ShowMessage(null, "No profiles in the hotkey cycle", "Tick \"In hotkey cycle\" in Edit profiles."); return; }
         var wasAuto = AutoOn;
         UseProfile(id);
@@ -1092,6 +1063,11 @@ public sealed class AppController : ApplicationContext
     public void ShowVerify()
     {
         if (!CanVerify) return;
+        if (calibrateForm is { IsDisposed: false }) // one check at a time
+        {
+            if (checkRunning) { calibrateForm.Activate(); return; }
+            calibrateForm.Close();
+        }
         if (verifyForm is null || verifyForm.IsDisposed) verifyForm = new VerifyForm(this);
         verifyForm.Show();
         verifyForm.Activate();
@@ -1171,7 +1147,7 @@ public sealed class AppController : ApplicationContext
             var limit = p is { GpuPowerW: not null } && gpuClock.Supported;
             var needed = GpuDetail || limit;
             // While nothing watches and the 5 s failsafe saw the GPU asleep, use that reading instead of polling the EC.
-            var temp = !needed ? null : GpuDetail || LastSensors.GpuTemp is > 0 ? Ec.TryGet("gpuTemp") : LastSensors.GpuTemp;
+            var temp = !needed ? null : GpuDetail || LastSensors.GpuTemp is > 0 ? GpuTemp.FromEc(Ec.TryGet("gpuTemp")) : LastSensors.GpuTemp;
             if (gpuWatcher.Tick(needed, temp, limit ? p!.GpuPowerW : null, p?.GpuMaxClockMhz)) SyncGpuClock(temp);
         }
         catch (Exception ex)
@@ -1182,27 +1158,31 @@ public sealed class AppController : ApplicationContext
 
     // ---- Single settings ----------------------------------------------------------------
 
-    public void SetSetting(string name, int value, string label) => RunHw(label, () =>
+    public void SetSetting(string name, int value, string label)
     {
-        var r = Ec.Set(name, value);
-        if (name == "chargeLimit" && r.Ok)
+        StopCheck("you changed a setting");
+        RunHw(label, () =>
         {
-            chargeTopUp.Reset(); // the EC now holds the user's new limit
-            Post(() => { Settings.ChargeLimit = value; Settings.Save(); });
-        }
-        return new[] { r };
-    });
+            var r = Ec.Set(name, value);
+            if (name == "chargeLimit" && r.Ok)
+            {
+                chargeTopUp.Reset(); // the EC now holds the user's new limit
+                Post(() => { Settings.ChargeLimit = value; Settings.Save(); });
+            }
+            return new[] { r };
+        });
+    }
 
     /// <summary>
-    /// Hardware queue, at start-up: if the laptop's charge limit no longer matches the one the user set (the EC can lose
+    /// Hardware queue, at start-up and after sleep: if the laptop's charge limit no longer matches the one the user set (the EC can lose
     /// it on a full power-off), set it again. Only with MSI's service switched on; one short service start.
     /// </summary>
     private void ReapplyChargeLimit()
     {
-        if (!ChargeRouteOn || Settings.ChargeLimit is not int want || !Ec.IsAvailable("chargeLimit")) return;
+        if (!ChargeRouteOn || chargeTopUp.RaisedTo is not null || Settings.ChargeLimit is not int want || !Ec.IsAvailable("chargeLimit")) return;
         if (Ec.TryGet("chargeLimit") is not int now || now == want) return;
         var r = Ec.Set("chargeLimit", want);
-        log.Append($"start-up: charge limit was {now}%, set back to {want}%: {r.Message}");
+        log.Append($"charge limit was {now}%, set back to {want}%: {r.Message}");
         cache["chargeLimit"] = Ec.TryGet("chargeLimit");
     }
 
@@ -1224,6 +1204,7 @@ public sealed class AppController : ApplicationContext
     public void SetMaxCooling(bool on)
     {
         if (!MaxCoolingAvailable) return;
+        StopCheck("you changed a setting");
         RunHw(on ? "Max Cooling" : "Max Cooling off", () => MaxCoolingNow(on));
     }
 
@@ -1233,15 +1214,13 @@ public sealed class AppController : ApplicationContext
         lock (failsafeLock)
         {
             var (results, released) = coolingHold.SetUser(on);
-            if (released is { UserFanPending: true }) PutFansBack();
-            return results;
+            return released is { UserFanPending: true } ? PutFansBack() : results;
         }
     }
 
     // ---- What Wyvern learns about the fans in normal use -----------------------------------------
 
     private readonly FanObserver fanObserver;
-    private int fanCheckTick;
     private DateTime fanLearningSaved = DateTime.Now;
 
     /// <summary>The CPU fan RPM a curve value gives on this laptop, from what was seen in use; null where nothing was seen.</summary>
@@ -1251,7 +1230,8 @@ public sealed class AppController : ApplicationContext
     /// Failsafe timer thread, after each tick and outside its lock: learns the RPM each curve value gives (also before
     /// control is switched on: it only reads, and that's when a report needs it most). Every sixth tick (30 s), while a
     /// custom curve is in use and nothing holds the fans at maximum, checks the firmware runs a point of it
-    /// (FanObserver.Classify); that check reads the curve under the failsafe lock, so never half-way through a write.
+    /// (FanObserver.Classify) and that the fan really turns; that check reads the curve under the failsafe lock, so
+    /// never half-way through a write, and acts on what it sees (AppController.Fans.cs).
     /// </summary>
     /// <param name="s">The failsafe's own readings; null in read-only mode (then read here).</param>
     private void ObserveFans(Sensors? s)
@@ -1262,20 +1242,7 @@ public sealed class AppController : ApplicationContext
         var boost = Ec.IsReadable("coolerBoost") && Ec.TryGet("coolerBoost") == 1;
         var rpm = FanRpm.FromTach(Ec.TryGet("cpuFanTachLo"), Ec.TryGet("cpuFanTachHi"));
         fanObserver.ObserveRpm(DateTime.Now, level, live, rpm, boost);
-        if (++fanCheckTick % 6 == 0 && !Ec.ReadOnlyMode && level is int l && temp is int t and > 0 && live is int v
-            && Ec.Profile?.Settings.GetValueOrDefault("fanMode")?.Values?.GetValueOrDefault("advanced") is int advanced and > 0)
-            lock (failsafeLock)
-            {
-                // Max Cooling or the failsafe hold every point at maximum: that says nothing about the user's curve.
-                if (!coolingHold.Active && Ec.TryGet("fanMode") == advanced)
-                {
-                    var thresholds = Enumerable.Range(1, FanCurveRules.Points).Select(i => Ec.TryGet($"cpuCurveTemp{i}")).ToList();
-                    var curve = Enumerable.Range(0, FanCurveRules.Points + 1).Select(i => Ec.TryGet($"cpuCurveSpeed{i}")).ToList();
-                    if (thresholds.All(x => x is not null) && curve.All(x => x is not null)
-                        && FanObserver.Classify(t, v, thresholds.Select(x => x!.Value).ToList(), curve.Select(x => x!.Value).ToList()) is { } result)
-                        fanObserver.Record(l, result);
-                }
-            }
+        if (!Ec.ReadOnlyMode && level is int l && temp is int t and > 0) WatchFans(l, t, live, rpm, boost);
         if (fanObserver.Dirty && DateTime.Now - fanLearningSaved > TimeSpan.FromMinutes(15)) SaveFanLearning();
     }
 
@@ -1305,42 +1272,8 @@ public sealed class AppController : ApplicationContext
         Ec.Profile?.Settings.GetValueOrDefault("shiftMode")?.Values?.FirstOrDefault(kv => kv.Value == level).Key is string key
             ? VerifyPlan.LevelName(key) : "MSI level";
 
-    /// <summary>
-    /// This laptop has no profile of its own (or one for another firmware version) and changes aren't allowed on it
-    /// yet: control can be switched on now (the experimental opt-in, bound to this firmware), which takes a restart.
-    /// </summary>
-    public bool CanTurnOnControl => IsAdmin && SecureStorage.Ready && FirmwareId != "" && Support is ModelSupport.Generic or ModelSupport.SameBoard
-        && !ExperimentalOn && FirmwareWritable;
-
     /// <summary>False on a firmware interface version Wyvern hasn't checked (WMI v3): readings and reports only.</summary>
-    private bool FirmwareWritable => wmi2 is not { WritesSupported: false };
-
-    /// <summary>Custom fan curves are part of what this laptop can do (they use MSI's own rule on every model).</summary>
-    public bool FanCurvesIncluded => FanCurveRules.Writable(Ec.Profile);
-
-    private bool balloonIsSetUp;
-
-    /// <summary>A laptop Wyvern has no profile for and isn't allowed to change yet: the wizard sets it up.</summary>
-    public bool NeedsSetUp => Support is ModelSupport.Generic or ModelSupport.SameBoard && !ExperimentalOn && CanVerify && FirmwareWritable;
-    /// <summary>
-    /// Allows changes on this laptop (the experimental opt-in, bound to its firmware) and restarts Wyvern Center so
-    /// they take effect.
-    /// </summary>
-    /// <returns>Null when Wyvern is restarting; otherwise why it couldn't (nothing was left half-done).</returns>
-    public string? TurnOnControl()
-    {
-        if (!CanTurnOnControl) return "Control can't be switched on here.";
-        var before = Settings.ExperimentalFirmware;
-        Settings.ExperimentalFirmware = FirmwareId;
-        Settings.Save();
-        if (AppSettings.SaveError is { } error)
-        {
-            Settings.ExperimentalFirmware = before; // not saved: a restart would come back still needing set-up
-            return "Couldn't save the setting: " + error;
-        }
-        log.Append("control switched on for " + FirmwareId + "; restarting");
-        return Restart() ? null : "Saved. Restart Wyvern Center to apply: tray icon → Quit, then start it again.";
-    }
+    public bool FirmwareWritable => wmi2 is not { WritesSupported: false };
 
     /// <summary>Starts a fresh copy (it waits for this one's instance lock) and quits.</summary>
     private bool Restart()
@@ -1368,7 +1301,7 @@ public sealed class AppController : ApplicationContext
     private VerifySession? verify;
     private string VerifyFile => Path.Combine(AppSettings.Dir, "verify.md");
 
-    /// <summary>"Verify my laptop" has been run on this firmware, so a support report carries its results.</summary>
+    /// <summary>A check or the calibration has been run on this firmware, so a support report carries its results.</summary>
     public bool HasCheckResults
     {
         get
@@ -1381,47 +1314,54 @@ public sealed class AppController : ApplicationContext
     /// <summary>The wizard can run: admin rights, a safe data folder and an MSI firmware interface.</summary>
     public bool CanVerify => IsAdmin && SecureStorage.Ready && Ec.Profile is not null;
 
-    public IReadOnlyList<VerifyStep> VerifySteps() => VerifyPlan.For(Ec, MaxCoolingAvailable, s => s != "kbdBacklight" || KeyboardLightFits);
+    public IReadOnlyList<VerifyStep> VerifySteps() => VerifyPlan.For(Ec, MaxCoolingAvailable, s => s != "kbdBacklight" || keyboardByteFits, FirmwareWritable);
 
     /// <summary>Starts the test session (WMI v2 writes allowed only inside it). <paramref name="done"/> on the UI thread.</summary>
-    public void VerifyBegin(Action<bool> done) => hw.Enqueue(() =>
+    /// <returns>Which run this is, for <see cref="VerifyEnd"/>: a window that was closed never ends the next one's run.</returns>
+    public int VerifyBegin(Action<bool> done)
     {
-        verify ??= new VerifySession(Ec, MaxCoolingAvailable ? MaxCoolingNow : null);
+        checkRunning = true;
+        var run = ++checkRun;
+        hw.Enqueue(() => BeginVerifyNow(run, done));
+        return run;
+    }
+
+    private void BeginVerifyNow(int run, Action<bool> done)
+    {
+        if (verify is not null) EndSessionNow(); // of a window that was just closed
+        sessionRun = run;
+        checkNotBack = Array.Empty<string>();
+        PutBackLeftovers(); // normally done at start-up already; a check must not take a left-over value for the laptop's own
+        verify = new VerifySession(Ec, MaxCoolingAvailable ? MaxCoolingNow : null);
         var ok = verify.Begin();
         if (ok && wmi2 is not null) wmi2.WritesEnabled = true;
         Post(() => done(ok));
-    });
+    }
 
-    /// <summary>Live temperatures and fans for the readings step.</summary>
-    public void VerifySensors(Action<string> done) => VerifySensors((text, _) => done(text));
-
-    /// <summary>The same, and whether a fan that should be turning reads 0 RPM.</summary>
-    public void VerifySensors(Action<string, bool> done) => hw.Enqueue(() =>
+    /// <summary>Live temperatures and fans.</summary>
+    public void VerifySensors(Action<SensorReading> done) => hw.Enqueue(() =>
     {
         var stopped = false;
+        int? cpuRpm = null;
         string Temp(string n) => Ec.TryGet(n) is int t and > 0 ? $"{t} °C" : "–";
         string Rpm(string side)
         {
             int? rpm = FanRpm.FromTach(Ec.TryGet($"{side}FanTachLo"), Ec.TryGet($"{side}FanTachHi")), duty = Ec.TryGet($"{side}Fan");
             // The CPU fan only: many of these laptops have a single fan, so a GPU fan at 0 may simply not exist.
-            stopped |= side == "cpu" && FanRpm.ShouldBeTurning(rpm, duty);
+            if (side == "cpu") (cpuRpm, stopped) = (rpm, FanRpm.ShouldBeTurning(rpm, duty));
+            fanResponse.Sample(side.ToUpperInvariant(), rpm, duty, Ec.TryGet($"{side}Temp"), DateTime.Now);
             return FanRpm.Describe(rpm, duty);
         }
         var text = $"CPU {Temp("cpuTemp")} · fan {Rpm("cpu")}\nGPU {Temp("gpuTemp")} · fan {Rpm("gpu")}";
-        Post(() => done(text, stopped));
-    });
-
-    /// <summary>Reads a watched setting; <paramref name="done"/> gets "what it is now" and how often it changed.</summary>
-    public void VerifyTrack(string setting, Action<string, int> done) => hw.Enqueue(() =>
-    {
-        if (verify is null) return;
-        var v = verify.Track(setting);
-        var changes = verify.Changes(setting);
-        Post(() => done(v is int value ? DescribeSetting(setting, value) : "can't read it", changes));
+        var canTryAuto = Ec.CanTest("fanMode") && Ec.Profile!.Settings["fanMode"].Values?.GetValueOrDefault("auto") is int auto
+            && Ec.TryGet("fanMode") is int mode && mode != auto;
+        var reading = new SensorReading(text, Ec.TryGet("cpuTemp"), cpuRpm, stopped, canTryAuto);
+        Post(() => done(reading));
     });
 
     public void VerifyApply(VerifyStep step, Action<bool, string> done) => hw.Enqueue(() =>
     {
+        if (step.Setting is VerifyPlan.MaxCooling or "coolerBoost") fanResponse.Begin(step.Title, DateTime.Now);
         var (ok, note) = verify?.Apply(step) ?? (false, "not started");
         RefreshCacheNow();
         Post(() => { done(ok, note); Notify(); });
@@ -1429,6 +1369,7 @@ public sealed class AppController : ApplicationContext
 
     public void VerifyRevert(VerifyStep step, Action<bool, string> done) => hw.Enqueue(() =>
     {
+        fanResponse.End();
         var (ok, note) = verify?.Revert(step) ?? (true, "");
         RefreshCacheNow();
         Post(() => { done(ok, note); Notify(); });
@@ -1447,29 +1388,11 @@ public sealed class AppController : ApplicationContext
         Post(() => done(snap));
     });
 
-    /// <summary>Intel's power-tuning software (Dynamic Tuning / DPTF), for the report: on some laptops the levels need it.</summary>
-    private static string PowerTuningText()
+    /// <summary>Whether a step's test value is still set (another program may have changed it meanwhile).</summary>
+    public void VerifyStillSet(VerifyStep step, Action<bool> done) => hw.Enqueue(() =>
     {
-        try
-        {
-            var all = System.ServiceProcess.ServiceController.GetServices()
-                .Concat(System.ServiceProcess.ServiceController.GetDevices())
-                .Select(s =>
-                {
-                    // One service that can't be queried mustn't hide the rest.
-                    using (s)
-                        try { return (s.ServiceName, s.DisplayName, s.Status.ToString()); }
-                        catch { return (s.ServiceName, s.DisplayName, "state unknown"); }
-                }).ToList();
-            return PowerTuning.Describe(all);
-        }
-        catch (Exception ex) { return "couldn't check: " + ex.Message; }
-    }
-
-    public void VerifyRead(string setting, Action<int?> done) => hw.Enqueue(() =>
-    {
-        var v = Ec.TryGet(setting);
-        Post(() => done(v));
+        var held = verify?.StillSet(step) ?? true;
+        Post(() => done(held));
     });
 
     /// <summary>The MSI level names for a measure step: the level now and the one it will try.</summary>
@@ -1504,53 +1427,51 @@ public sealed class AppController : ApplicationContext
     }
 
     /// <summary>
-    /// Ends the session: anything still changed goes back, WMI v2 writes go off again, and the answers are kept for
-    /// the next support report.
+    /// Ends the session: anything still changed goes back, WMI v2 writes go off again where control is off, and the
+    /// answers are kept for the next support report. <paramref name="done"/> gets the settings that didn't go back.
     /// </summary>
-    public void VerifyEnd(IReadOnlyList<VerifyResult> results) => hw.Enqueue(() => EndVerifyNow(results));
+    public void VerifyEnd(int run, IReadOnlyList<VerifyResult> results, CheckKind kind, Action<IReadOnlyList<string>>? done = null) =>
+        hw.Enqueue(() => EndVerifyNow(run, results, kind, done));
 
-    private void EndVerifyNow(IReadOnlyList<VerifyResult>? results)
+    /// <summary>Hardware queue.</summary>
+    private void EndSessionNow()
     {
         VerifyLoad(false);
         if (verify is not null)
         {
             foreach (var note in verify.End().Where(n => n != "")) log.Append("verify: " + note);
+            checkNotBack = verify.NotBack;
             verify = null;
         }
         if (wmi2 is not null) wmi2.WritesEnabled = !Ec.ReadOnlyMode;
+    }
+
+    private void EndVerifyNow(int run, IReadOnlyList<VerifyResult>? results, CheckKind kind = CheckKind.StoppedEarly, Action<IReadOnlyList<string>>? done = null)
+    {
+        if (run == sessionRun) EndSessionNow();
         if (results is { Count: > 0 } && SecureStorage.Ready)
         {
-            try { File.WriteAllText(VerifyFile, VerifyPlan.ToMarkdown(results, FirmwareId, DateTime.Now)); }
+            try
+            {
+                if (VerifyPlan.Replaces(kind, File.Exists(VerifyFile) ? File.ReadAllText(VerifyFile) : null, FirmwareId))
+                {
+                    File.WriteAllText(VerifyFile, VerifyPlan.ToMarkdown(results, FirmwareId, DateTime.Now, kind));
+                    SaveCheck(results, kind);
+                }
+            }
             catch (Exception ex) { log.Append("verify: couldn't save the answers: " + ex.Message); }
         }
         RefreshCacheNow();
-        Notify();
-    }
-
-    /// <summary>A setting's value in words (mode names, levels, on/off).</summary>
-    private string DescribeSetting(string setting, int value)
-    {
-        var def = Ec.Profile?.Settings.GetValueOrDefault(setting);
-        var name = def?.Values?.FirstOrDefault(kv => kv.Value == value).Key;
-        return setting switch
+        var notBack = checkNotBack;
+        Post(() =>
         {
-            "kbdBacklight" => $"Level {value}",
-            "coolerBoost" => value == 1 ? "On" : "Off",
-            "chargeLimit" => $"{value}%",
-            "shiftMode" => $"{VerifyPlan.LevelName(name)} ({VerifySession.Show(setting, value)})",
-            _ => name is null ? VerifySession.Show(setting, value) : $"{char.ToUpperInvariant(name[0])}{name[1..]} ({VerifySession.Show(setting, value)})",
-        };
-    }
-
-    /// <summary>
-    /// After a hold that couldn't simply undo itself: the original fans after a Restore (or with no profile picked),
-    /// else the profile's own curves. Under the failsafe lock.
-    /// </summary>
-    private void PutFansBack()
-    {
-        if (restoreFansAfterFailsafe || applied is null) Ec.RestoreSnapshot(IsFanSetting);
-        else FanControl.ApplyCurves(Ec, applied.CpuCurve, applied.GpuCurve);
-        restoreFansAfterFailsafe = false;
+            if (run == checkRun) checkRunning = false;
+            done?.Invoke(notBack);
+            if (checkRunning || applyAfterCheck is not { } id) return;
+            applyAfterCheck = null;
+            ApplyProfile(id);
+        });
+        Notify();
     }
 
     // ---- Display ----------------------------------------------------------------------
@@ -1579,7 +1500,7 @@ public sealed class AppController : ApplicationContext
     {
         if (Ec.ReadOnlyMode || DisplayDevice is null || RefreshRates.Length == 0) return;
         var onBattery = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline;
-        var hz = onBattery ? RefreshRates.Min() : RefreshRates.Max();
+        var hz = WyvernCenter.Core.Features.DisplayRefresh.AutoRate(RefreshRates, onBattery);
         if (CurrentRefresh != hz) WyvernCenter.Core.Features.DisplayRefresh.Set(DisplayDevice, hz);
     }
 
@@ -1587,13 +1508,16 @@ public sealed class AppController : ApplicationContext
 
     public void RestoreOriginals()
     {
+        StopCheck("you changed a setting");
         Store.ActiveId = null; // back to "nothing picked": Wyvern Center writes nothing until a profile is chosen again
         applied = null;
         if (AutoOn) SetAuto(false, apply: false);
         Settings.ChargeLimit = null; // the original limit comes back and stays (not re-applied at start-up)
-        var powerMode = Settings.OriginalPowerMode;
+        var restoreOnAc = OnCharger; // Windows only lets the mode of the source in use be set; the other waits for its turn
+        var powerMode = OriginalModes.For(restoreOnAc);
         SaveProfiles();
-        RunHw("Restore originals", () =>
+        watch.Applied(null, null);
+        RunHw("Restore originals", () => WithUndoWrites(() =>
         {
             List<SetResult> results;
             lock (failsafeLock)
@@ -1604,10 +1528,14 @@ public sealed class AppController : ApplicationContext
                     // The failsafe owns the fans: restore the rest now and the fans when it releases.
                     results = Ec.RestoreSnapshot(n => !IsFanSetting(n)).ToList();
                     coolingHold.UserChangedFans();
-                    restoreFansAfterFailsafe = true;
                     results.Add(new SetResult("fans", SetOutcome.Ok, "restored when the thermal failsafe releases"));
                 }
-                else results = Ec.RestoreSnapshot().ToList();
+                else
+                {
+                    results = Ec.RestoreSnapshot().ToList();
+                    fansOwed = 0;
+                }
+                fanWatch.Remedy.Restart(DateTime.Now);
             }
             try
             {
@@ -1631,20 +1559,17 @@ public sealed class AppController : ApplicationContext
                 {
                     overlay.Set(mode);
                     results.Add(new SetResult("powerMode", SetOutcome.Ok, mode.ToString()));
-                    Post(() => { Settings.OriginalPowerMode = null; Settings.Save(); }); // forget it only once it's back
+                    Post(() => { OriginalModes.Forget(restoreOnAc); Settings.Save(); }); // forget it only once it's back
                 }
                 catch (Exception ex) { results.Add(new SetResult("powerMode", SetOutcome.Failed, ex.Message)); }
             }
             return results;
-        });
+        }));
     }
 
     // ---- Failsafe and power events (hardware thread) --------------------------------------------
 
-    private static bool IsFanSetting(string name) => name == "fanMode" || name.Contains("CurveSpeed");
-
-    /// <summary>A Restore ran while the failsafe held the fans: put the original fans back when it releases.</summary>
-    private bool restoreFansAfterFailsafe;
+    private static bool IsFanSetting(string name) => name is "fanMode" or "coolerBoost" || name.Contains("CurveSpeed");
 
     /// <summary>Timer thread, every 5 s; skips a tick if the previous one is still running.</summary>
     private void RunFailsafe()
@@ -1672,8 +1597,8 @@ public sealed class AppController : ApplicationContext
     /// <returns>The readings it took; null in read-only mode (no failsafe there: nothing may be written).</returns>
     private Sensors? FailsafeTick()
     {
-        if (Ec.ReadOnlyMode) return null;
-        var s = new Sensors(Ec.TryGet("cpuTemp"), Ec.TryGet("cpuFan"), Ec.TryGet("gpuTemp"), Ec.TryGet("gpuFan"));
+        if (Ec.ReadOnlyMode || !ControlPolicy.FailsafeMayAct(Support, applied is not null, coolingHold.Active)) return null;
+        var s = new Sensors(Ec.TryGet("cpuTemp"), Ec.TryGet("cpuFan"), GpuTemp.FromEc(Ec.TryGet("gpuTemp")), Ec.TryGet("gpuFan"));
         LastSensors = s;
         switch (failsafe.Update(s.CpuTemp, s.GpuTemp))
         {
@@ -1695,16 +1620,21 @@ public sealed class AppController : ApplicationContext
 
             case FailsafeAction.Release:
                 log.Append($"failsafe: release at CPU {s.CpuTemp}°C / GPU {s.GpuTemp}°C");
-                var (_, released) = coolingHold.SetThermal(false);
-                if (released is { UserFanPending: true }) PutFansBack();
+                var (back, released) = coolingHold.SetThermal(false);
+                if (released is { UserFanPending: true }) back = PutFansBack();
                 Status = coolingHold.User
                     ? "Thermal failsafe released: Max Cooling is still on."
-                    : "Thermal failsafe released: your fan settings are back.";
+                    : "Thermal failsafe released. " + (back.All(r => r.Ok) ? FansBackText : FansNotBackText);
                 RefreshCache();
                 break;
 
             default:
-                if (coolingHold.Active && coolingHold.Enforce().Count > 0)
+                if (!coolingHold.Active)
+                {
+                    coolingHold.Settle();
+                    RetryFansBack();
+                }
+                else if (coolingHold.Enforce().Count > 0)
                     log.Append("max cooling re-asserted");
                 break;
         }
@@ -1724,14 +1654,18 @@ public sealed class AppController : ApplicationContext
                     // Also sent for battery-percent steps: only a real plug/unplug may switch profile.
                     var onAc = SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Offline;
                     var id = AutoSwitch.OnPowerChange(lastOnAc, onAc, AutoSwitchNow);
+                    if (lastOnAc is not null && lastOnAc != onAc) StartLookingAgain(wokeUp: false); // the firmware may change the level by itself
+                    if (lastOnAc != onAc) SwitchPowerMode(onAc);
+                    if (lastOnAc != onAc && checkRunning) applyAfterCheck = Store.ActiveId; // what the switch changed waits for the check too
                     lastOnAc = onAc;
                     if (AutoOn) AutoApply(); // charger and battery have their own Auto choices
-                    else if (id is not null && id != Store.ActiveId) ApplyProfile(id); // charger and battery have their own Auto choices
+                    else if (id is not null && id != Store.ActiveId) ApplyAfterCheck(id);
                     if (Settings.RefreshAuto) ApplyAutoRefresh();
                     Notify();
                 });
                 break;
             case PowerModes.Suspend:
+                SuspendCheck();
                 // Sleep or hibernate during a top-up: the EC would keep charging to the raised value. Put it back first
                 // (Windows gives apps about two seconds here; the wait is capped either way).
                 if (chargeTopUp.RaisedTo is not null)
@@ -1742,7 +1676,7 @@ public sealed class AppController : ApplicationContext
                 break;
             case PowerModes.Resume:
                 // The EC can drop custom values across sleep; put the user's mode back.
-                Post(() => { if (Store.ActiveId is { } id) ApplyProfile(id); });
+                Post(() => StartLookingAgain(wokeUp: true));
                 break;
         }
     }
@@ -1775,7 +1709,6 @@ public sealed class AppController : ApplicationContext
         return null;
     }
 
-    /// <summary>Allows (or stops) changes on this unconfirmed model, for this firmware only; applies after a restart.</summary>
     /// <summary>Whether the "Use MSI's Dragon Center service" switch applies here (WMI v1 laptop, admin).</summary>
     public bool MsiServiceSwitchShown => bridge is not null;
     /// <summary>MSI's service (MSI Foundation Service) is installed.</summary>
@@ -1797,121 +1730,6 @@ public sealed class AppController : ApplicationContext
         }
     }
 
-    public void SetExperimental(bool on)
-    {
-        // Opting out: put the originals back now, while changes are still allowed; afterwards the app is read-only and
-        // couldn't restore them (or run the failsafe).
-        if (!on && !Ec.ReadOnlyMode && Ec.CanRestore) RestoreOriginals();
-        Settings.ExperimentalFirmware = on ? FirmwareId : null;
-        Settings.Save();
-        Status = "Restart Wyvern Center to apply: tray icon → Quit, then start it again.";
-        Notify();
-    }
-
-    /// <summary>
-    /// Saves a support report (and the ACPI DSDT table) and opens its folder. Reads the hardware only.
-    /// <paramref name="done"/> gets the folder, or an error message, on the UI thread.
-    /// </summary>
-    /// <param name="open">Open the report's folder afterwards (not when the report is being sent instead).</param>
-    public void CreateSupportReport(Action<string?, string?> done, bool open = true) => hw.Enqueue(() =>
-    {
-        try
-        {
-            var folder = WriteSupportReport();
-            Post(() => done(folder, null));
-            if (!open) return;
-            // Full path: this process is elevated, and a bare name would also search the app's (maybe user-writable) folder.
-            try { System.Diagnostics.Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"\"{folder}\""); }
-            catch { }
-        }
-        catch (Exception ex)
-        {
-            Post(() => done(null, ex.Message));
-        }
-    });
-
-    /// <summary>
-    /// Creates the support report without opening anything, for the "Send support report" window.
-    /// <paramref name="done"/> on the UI thread: the folder and report.md's text, or an error.
-    /// </summary>
-    public void PrepareSupportReport(Action<string?, string?, string?> done) => CreateSupportReport((folder, error) =>
-    {
-        if (folder is null) { done(null, null, error); return; }
-        try { done(folder, File.ReadAllText(Path.Combine(folder, "report.md")), null); }
-        catch (Exception ex) { done(null, null, ex.Message); }
-    }, open: false);
-
-    /// <summary>Opens a saved report's folder in Explorer. Only folders under Wyvern's own reports folder.</summary>
-    public void OpenReportFolder(string folder)
-    {
-        try
-        {
-            var full = Path.GetFullPath(folder);
-            var root = Path.GetFullPath(AppSettings.Dir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !Directory.Exists(full)) return;
-            // Full path: this process is elevated, and a bare name would also search the app's (maybe user-writable) folder.
-            System.Diagnostics.Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"\"{full}\"")?.Dispose();
-        }
-        catch { }
-    }
-
-    private string WriteSupportReport()
-    {
-        string Wmi(string cls, string prop, string where = "")
-        {
-            try
-            {
-                using var s = new System.Management.ManagementObjectSearcher($"SELECT {prop} FROM {cls}{where}");
-                return string.Join(" + ", s.Get().Cast<System.Management.ManagementBaseObject>().Select(o => { using (o) return (o[prop]?.ToString() ?? "").Trim(); }).Where(v => v != ""));
-            }
-            catch { return "?"; }
-        }
-        var scm = SupportReport.ClassesToDump.ToDictionary(c => c, c =>
-        {
-            try { return scmTransport.ReadAll(c); } catch { return (IReadOnlyList<int>?)null; }
-        });
-        var services = (Ec.Profile?.MsiServices ?? ProfileCatalog.Generic.MsiServices).Select(n =>
-        {
-            try { using var sc = new System.ServiceProcess.ServiceController(n); return (n, sc.Status.ToString()); }
-            catch { return (n, "not installed"); }
-        }).ToList();
-        var model = Wmi("Win32_ComputerSystem", "Model");
-        var name = string.Concat($"{LaptopName.Of(model, Wmi("Win32_BaseBoard", "Product")) ?? "MSI laptop"} {DateTime.Now:yyyy-MM-dd HHmm}".Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
-        // Written inside the admin-only data folder, never to a user-writable place like the Desktop: this process is
-        // elevated, and a non-admin could swap such a folder for a link into a protected one. The user gets read access
-        // to just this report folder so they can attach the files.
-        if (!SecureStorage.Ready) throw new InvalidOperationException("the data folder isn't available");
-        var folder = Path.Combine(AppSettings.Dir, "reports", name);
-        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
-        Directory.CreateDirectory(folder);
-        if (WindowsIdentity.GetCurrent().User is { } me)
-        {
-            var info = new DirectoryInfo(folder);
-            var acl = info.GetAccessControl();
-            acl.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(me,
-                System.Security.AccessControl.FileSystemRights.ReadAndExecute,
-                System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit,
-                System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
-            info.SetAccessControl(acl);
-        }
-        string? dsdtFile = null;
-        if (SupportReport.ReadDsdt() is { } dsdt)
-        {
-            dsdtFile = "dsdt.aml";
-            File.WriteAllBytes(Path.Combine(folder, dsdtFile), dsdt);
-        }
-        var report = new SupportReport.Info(Version, Wmi("Win32_ComputerSystem", "Manufacturer"), model, Wmi("Win32_ComputerSystem", "SystemFamily"),
-            Wmi("Win32_BaseBoard", "Product"), Wmi("Win32_BIOS", "SMBIOSBIOSVersion"), Wmi("Win32_Processor", "Name"),
-            // Real GPUs only: virtual display adapters (remote-desktop and second-screen apps) would list the user's software.
-            Wmi("Win32_VideoController", "Name", " WHERE PNPDeviceID LIKE 'PCI%'").Split(" + "), FirmwareId, Support, Ec.Profile?.Name, scm, services, dsdtFile,
-            wmi2 is null ? null : Wmi2Dump.Read(wmi2),
-            File.Exists(VerifyFile) ? File.ReadAllText(VerifyFile) : null,
-            fanObserver.ToMarkdown(LevelName),
-            PowerTuningText());
-        File.WriteAllText(Path.Combine(folder, "report.md"), SupportReport.Build(report));
-        return folder;
-    }
-
     /// <summary>
     /// This machine's CPU and GPU ranges (presets and sliders scale to them). The GPU's are read through NVML once and
     /// remembered, since reading them wakes the GPU; with no NVIDIA driver there are no GPU controls.
@@ -1928,7 +1746,7 @@ public sealed class AppController : ApplicationContext
             if (HardwareDetect.Plausible(gpu)) Settings.GpuLimits = gpu;
             else gpu = null;
         }
-        return HardwareDetect.Detect(gpu);
+        return HardwareDetect.KeepSavedCaps(HardwareDetect.Detect(gpu), (Settings.Profiles ?? new()).Select(p => p.MaxClockMhz));
     }
 
     // Automatic charger/battery switching is off (its UI was removed): profiles change only by choice or the hotkey.
@@ -2082,7 +1900,7 @@ public sealed class AppController : ApplicationContext
     {
         if (!AutoOn || quitting) return;
         if (Ec.ReadOnlyMode) { SetAuto(false, apply: false); return; }
-        if (verify is not null) return; // the laptop check measures and changes settings itself: never switch under it
+        if (checkRunning) return; // the laptop check measures and changes settings itself: never switch under it
         try
         {
             var dt = Math.Clamp(autoClock.Elapsed.TotalSeconds, 0.5, 30);
@@ -2100,7 +1918,7 @@ public sealed class AppController : ApplicationContext
     /// <summary>Puts the current activity's profile in use if it isn't already.</summary>
     private void AutoApply()
     {
-        if (!AutoOn || Ec.ReadOnlyMode || verify is not null) return;
+        if (!AutoOn || Ec.ReadOnlyMode || checkRunning) return;
         var onAc = SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Offline;
         var id = AutoChoices.For(activity.Current, onAc);
         if (Store.Find(id) is null) return;
@@ -2177,8 +1995,9 @@ public sealed class AppController : ApplicationContext
             Checked = MaxCoolingOn,
             Enabled = MaxCoolingAvailable,
         });
+        if (FanCurveState.Problem) menu.Items.Add(new ToolStripMenuItem("Try my fan curve again", null, (_, _) => RetryFanCurve()) { ToolTipText = FanCurveState.Text });
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem("Restore original settings", null, (_, _) => RestoreOriginals()) { Enabled = CanRestore && !Ec.ReadOnlyMode });
+        menu.Items.Add(new ToolStripMenuItem("Restore original settings", null, (_, _) => RestoreOriginals()) { Enabled = CanRestore });
         menu.Items.Add("Quit", null, (_, _) => Quit());
     }
 
@@ -2190,18 +2009,20 @@ public sealed class AppController : ApplicationContext
         if (failsafeTimer?.Dispose(done) == true && done.WaitOne(TimeSpan.FromSeconds(10)))
             done.Dispose(); // only once signalled: a tick still running would otherwise signal a disposed handle and crash
         // The software power limiter may have stepped the clock lock down: leave the profile's own cap behind instead.
-        hw.Enqueue(() => { gpuWatcher.Limiter.Reset(); SyncGpuClock(Ec.TryGet("gpuTemp")); });
-        hw.Enqueue(() => { if (verify is not null) EndVerifyNow(null); }); // a test change never outlives the app
+        hw.Enqueue(() => { gpuWatcher.Limiter.Reset(); SyncGpuClock(GpuTemp.FromEc(Ec.TryGet("gpuTemp"))); });
+        hw.Enqueue(() => { if (verify is not null) EndSessionNow(); }); // a test change never outlives the app
         hw.Enqueue(() => ReleaseTempCap(applied)); // never leave the temperature target's lowered clock behind
         tempTimer.Stop();
         autoTimer.Stop();
+        watchTimer.Stop();
+        reapplyTimer.Stop();
         // Max Cooling ends with the app: put the fans back rather than leave them at full speed.
         hw.Enqueue(() =>
         {
             lock (failsafeLock)
             {
-                if (!coolingHold.User) return;
-                var (_, released) = coolingHold.SetUser(false);
+                if (!coolingHold.Active) return; // held by the user, the thermal failsafe, or both
+                var released = coolingHold.SetUser(false).Released ?? coolingHold.SetThermal(false).Released;
                 if (released is { UserFanPending: true }) PutFansBack();
             }
         });
@@ -2258,7 +2079,7 @@ public sealed class AppController : ApplicationContext
         public EcSensors(EcController ec) => _ec = ec;
         // Fan duty on the app's 0-150 scale whatever the model counts in.
         private int? Fan(string name) => _ec.TryGet(name) is int raw ? FanPercent.ToApp(raw, _ec.Profile?.Curve.MaxSpeed ?? FanPercent.Max) : null;
-        public EcReading Read() => new(_ec.TryGet("cpuTemp"), Fan("cpuFan"), _ec.TryGet("gpuTemp"), Fan("gpuFan"),
+        public EcReading Read() => new(_ec.TryGet("cpuTemp"), Fan("cpuFan"), GpuTemp.FromEc(_ec.TryGet("gpuTemp")), Fan("gpuFan"),
             FanRpm.FromTach(_ec.TryGet("cpuFanTachLo"), _ec.TryGet("cpuFanTachHi")),
             FanRpm.FromTach(_ec.TryGet("gpuFanTachLo"), _ec.TryGet("gpuFanTachHi")));
     }

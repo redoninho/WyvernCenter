@@ -4,7 +4,7 @@ using WyvernCenter.UI;
 
 namespace WyvernCenter;
 
-public sealed class MainForm : Form
+public sealed class MainForm : ScrollForm
 {
     private static readonly int[] ChargePresets = { 60, 80, 100 };
     private static readonly string[] BacklightNames = { "Off", "Low", "Mid", "High" };
@@ -61,17 +61,18 @@ public sealed class MainForm : Form
         var L = new UiLayout(this, 560);
         KeyPreview = true;
         L.Space(12);
-        if (app.NeedsSetUp)
+        if (app.CalibrationLine is { } calibrate)
         {
-            // Without a profile nothing below can be changed: the first thing in the window says so, and fixes it.
-            var (_, setUpTitle) = L.Notice(Glyphs.Shield, "Set-up needed", Theme.Warn, 24);
-            setUpTitle.Font = Theme.UiFont(11f, FontStyle.Bold);
-            var why = L.Text("Wyvern Center hasn't been checked on this exact laptop yet, so for now it only shows readings. " +
-                             "A short guided set-up checks what works here and switches control on.", Theme.ForeMain, 9f, 40);
-            why.UseMnemonic = false;
-            var setUp = L.Add(new RButton { Text = "Set up this laptop  ·  a few minutes", BorderColor = Theme.Accent, Activated = true }, 40);
-            setUp.Click += (_, _) => app.ShowVerify();
-            L.Space(6);
+            // Never a gate: one line, and the × puts it away.
+            var line = L.Row(2, 26, i => new RButton { Font = Theme.UiFont(9f), Secondary = true, BorderColor = Theme.Accent, KeepCase = true });
+            line[1].SetBounds(L.Width - L.Pad - L.S(30), line[1].Top, L.S(30), line[1].Height);
+            line[0].Width = line[1].Left - L.Gap - line[0].Left;
+            line[0].Text = calibrate;
+            line[0].Click += (_, _) => app.ShowCalibration();
+            tips.SetToolTip(line[0], TextWrap.Lines("Tries each setting for a moment, puts it back, and shows what works on this laptop. No questions, a minute at most; the fans get loud for a few seconds."));
+            line[1].Text = "×";
+            line[1].Click += (_, _) => app.HideCalibrationLine();
+            tips.SetToolTip(line[1], "Don't show this again");
         }
 
         // ---- Profiles: one tile per profile, then Edit profiles ------------------------------------------
@@ -119,8 +120,6 @@ public sealed class MainForm : Form
         lblCardCpu = L.Text("", Theme.ForeDim, 9.5f, 22);
         lblCardCpu.UseMnemonic = false;
         lblCardCpu.AutoEllipsis = true;
-        // On a laptop without a profile this line is the way in to setting it up.
-        lblCardCpu.Click += (_, _) => { if (app.NeedsSetUp) app.ShowVerify(); };
         L.Space(4);
 
         // ---- Cooling ---------------------------------------------------------------------------------
@@ -335,7 +334,7 @@ public sealed class MainForm : Form
     private IEnumerable<PaletteCommand> PaletteCommands()
     {
         bool locked = app.Ec.ReadOnlyMode;
-        if (app.NeedsSetUp) yield return new("set-up", "set up this laptop", null, app.ShowVerify);
+        yield return new("app", "calibrate my laptop", null, app.ShowCalibration, !locked);
         var profiles = app.Store.Profiles;
         for (var i = 0; i < profiles.Count; i++)
         {
@@ -361,9 +360,9 @@ public sealed class MainForm : Form
                 () => app.SetSetting("kbdBacklight", level, "Backlight"), app.KeyboardLightFits && app.Ec.IsAvailable("kbdBacklight"));
         }
         foreach (var pct in ChargePresets)
-            yield return new("battery", $"charge limit: {pct}%", null, () => app.SetSetting("chargeLimit", pct, "Charge limit"), app.Ec.IsAvailable("chargeLimit"));
+            yield return new("battery", $"charge limit: {pct}%", null, () => app.SetSetting("chargeLimit", pct, "Charge limit"), app.Ec.IsAvailable("chargeLimit") && !app.NotOnThisLaptop("chargeLimit"));
         yield return new("app", "settings", "s", app.ShowSettings);
-        yield return new("app", "restore original settings", null, app.RestoreOriginals, app.CanRestore && !locked);
+        yield return new("app", "restore original settings", null, app.RestoreOriginals, app.CanRestore);
         yield return new("app", "buy me a coffee", null, () => SupportLinks.Open(SupportLinks.BuyMeACoffee));
         yield return new("app", "support on patreon", null, () => SupportLinks.Open(SupportLinks.Patreon));
         yield return new("app", "quit wyvern center", "q", app.Quit);
@@ -373,7 +372,7 @@ public sealed class MainForm : Form
     {
         var palette = new CommandPalette(PaletteCommands());
         var origin = PointToScreen(Point.Empty);
-        palette.Location = new Point(origin.X + (ClientSize.Width - palette.Width) / 2, origin.Y + Theme.S(60));
+        palette.PlaceAt(new Point(origin.X + (ClientSize.Width - palette.Width) / 2, origin.Y + Theme.S(60)), ScreenArea.Usable(Screen.FromControl(this)));
         palette.Owner = this;
 #if DEBUG
         if (unseen) { Demo.ShowUnseen(palette); return palette; }
@@ -413,14 +412,12 @@ public sealed class MainForm : Form
         if (show == chargeNoticeShown) return;
         chargeNoticeShown = show;
         lblChargeOffIcon.Visible = lblChargeOff.Visible = show;
-        int dy = show ? chargeNoticeHeight : -chargeNoticeHeight;
+        int dy = Dpi(show ? chargeNoticeHeight : -chargeNoticeHeight);
         SuspendLayout();
         int below = sliderCharge.Top;
         foreach (Control c in Controls)
             if (c != lblChargeOff && c != lblChargeOffIcon && c.Top >= below) c.Top += dy;
-        var bottom = Bottom;
-        ClientSize = new Size(ClientSize.Width, ClientSize.Height + dy);
-        if (Visible) Top = bottom - Height;
+        GrowContent(dy);
         ResumeLayout(true);
     }
 
@@ -439,23 +436,9 @@ public sealed class MainForm : Form
 
         var active = app.ActiveProfile;
         lblProfile.Text = active is null ? "Profile: pick one" : $"Profile: {active.Name}";
-        lblCardCpu.Cursor = app.NeedsSetUp ? Cursors.Hand : Cursors.Default;
-        lblCardCpu.ForeColor = app.NeedsSetUp ? Theme.Accent : Theme.ForeMain;
-        if (lblCardCpu.Font.Bold != app.NeedsSetUp) lblCardCpu.Font = Theme.UiFont(9f, app.NeedsSetUp ? FontStyle.Bold : FontStyle.Regular);
-        if (app.NeedsSetUp)
+        if (ec.ReadOnlyMode)
         {
-            lblCardCpu.Text = "Locked until this laptop is set up (button at the top) ›";
-        }
-        else if (ec.ReadOnlyMode)
-        {
-            lblCardCpu.Text = "Read-only: " + (!app.IsAdmin ? "run as administrator to change settings."
-                : !SecureStorage.Ready ? "the data folder isn't available (see the status line)." : app.Support switch
-            {
-                ModelSupport.SameBoard => "this firmware version isn't confirmed yet. See Settings → This laptop.",
-                ModelSupport.Generic => "this MSI model has no profile yet. See Settings → This laptop.",
-                ModelSupport.None => "no MSI firmware interface found on this laptop.",
-                _ => "the data folder couldn't be prepared.",
-            });
+            lblCardCpu.Text = app.WhyReadOnly ?? "Nothing can be changed right now (see the status line).";
         }
         else if (active is null)
         {
@@ -465,6 +448,7 @@ public sealed class MainForm : Form
         {
             lblCardCpu.Text = ProfileText.Summary(active);
         }
+        tips.SetToolTip(lblCardCpu, TextWrap.Lines(lblCardCpu.Text)); // it can be cut off
         foreach (var p in app.Store.Profiles)
         {
             if (!profileButtons.TryGetValue(p.Id, out var b)) continue;
@@ -490,11 +474,11 @@ public sealed class MainForm : Form
 
         var charge = app.Cached("chargeLimit");
         if (charge is < 50) charge = 100; // the EC holds 0 until a limit is first set: no limit
-        var chargeOn = ec.IsAvailable("chargeLimit");
+        var chargeOn = ec.IsAvailable("chargeLimit") && !app.NotOnThisLaptop("chargeLimit");
         var wmi2 = app.Interface == FirmwareInterface.Wmi2;
         lblBattery.Text = charge is int c ? $"Battery Charge Limit: {c}%" : "Battery Charge Limit";
         ShowChargeNotice(!chargeOn);
-        lblChargeOff.Text = wmi2 ? (app.NeedsSetUp ? "Set up this laptop first (above)" : ec.ReadOnlyMode ? "Read-only (see Settings → This laptop)" : "Not available on this model")
+        lblChargeOff.Text = wmi2 ? (ec.ReadOnlyMode ? "Read-only (see Settings → This laptop)" : "Not available on this model")
             : !app.MsiServiceSwitchShown ? "Not available"
             : !app.MsiServiceInstalled ? "Needs MSI's Dragon Center service (hover)"
             : "Off: turn on in Settings → This laptop (hover)";
@@ -502,7 +486,7 @@ public sealed class MainForm : Form
             : chargeOn ? "Stop charging at this level to slow battery wear. Set through MSI's Dragon Center service, " +
                 "which Wyvern starts for the change and stops again a few seconds later."
             : wmi2 ? (ec.ReadOnlyMode
-                ? "Wyvern Center isn't allowed to change this laptop yet: see Settings → This laptop."
+                ? app.WhyReadOnly ?? "Nothing can be changed right now."
                 : "This laptop's firmware didn't answer the way Wyvern expects for the charge limit, so it is left alone.")
             : !app.MsiServiceSwitchShown ? "Needs Wyvern Center running as administrator on an MSI laptop."
             : !app.MsiServiceInstalled
@@ -516,9 +500,9 @@ public sealed class MainForm : Form
         for (var i = 0; i < chargeButtons.Count; i++)
         {
             chargeButtons[i].Activated = charge == ChargePresets[i];
-            chargeButtons[i].Enabled = ec.IsAvailable("chargeLimit");
+            chargeButtons[i].Enabled = chargeOn;
         }
-        sliderCharge.Enabled = ec.IsAvailable("chargeLimit");
+        sliderCharge.Enabled = chargeOn;
         if (charge is int cv) sliderCharge.SetSilently(Math.Clamp(cv, 50, 100));
 
         btnAuto.Text = app.AutoOn ? "auto mode on" : "auto mode";
@@ -540,18 +524,20 @@ public sealed class MainForm : Form
             refreshButtons[i].Activated = !app.Settings.RefreshAuto && refreshButtons[i].Text == $"{hz}Hz";
 
         var level = app.Cached("kbdBacklight");
-        lblKeyboard.Text = level is int lv and >= 0 and < 4 ? $"Keyboard: backlight {BacklightNames[lv].ToLowerInvariant()}" : "Keyboard";
+        lblKeyboard.Text = level is int lv and >= 0 and < 4 ? $"Keyboard: backlight {BacklightNames[lv].ToLowerInvariant()}"
+            : app.KeyboardLightFits ? "Keyboard" : "Keyboard: use its own keys for the light";
         for (var i = 0; i < backlightButtons.Count; i++)
         {
             backlightButtons[i].Activated = level == i;
+            backlightButtons[i].Visible = app.KeyboardLightFits; // no dead buttons where its own chip runs the light
             backlightButtons[i].Enabled = app.KeyboardLightFits && ec.IsAvailable("kbdBacklight");
         }
         lblMsiApps.Text = MsiServices.Summary(app.MsiApps).ToLowerInvariant() + " ?";
         lblMsiApps.ForeColor = app.MsiApps.Any(MsiServices.Interferes) ? Theme.Warn : Theme.ForeDim;
         tips.SetToolTip(lblMsiApps, TextWrap.Lines(MsiServices.Explain(app.MsiApps)));
-        btnRestore!.Enabled = app.CanRestore && !ec.ReadOnlyMode;
+        btnRestore!.Enabled = app.CanRestore; // also where changes are off
         lblStatus.Text = (app.Busy ? "Working… " : "") + (app.FailsafeEngaged ? "THERMAL FAILSAFE ACTIVE · " : "")
-                         + (app.HotkeyError is { } hk ? hk + " · " : "") + app.Status;
+                         + (app.HotkeyError is { } hk ? hk + " · " : "") + (app.FanCurveState.Problem ? app.FanCurveState.Text : app.Status);
         tips.SetToolTip(lblStatus, TextWrap.Lines(lblStatus.Text));
         foreach (var b in Controls.OfType<RButton>()) b.Invalidate();
         syncing = false;
@@ -562,6 +548,7 @@ public sealed class MainForm : Form
         if (!Visible)
         {
             var area = ScreenArea.AtCursor();
+            FitTo(area);
             Location = new Point(area.Right - Width - 12, area.Bottom - Height - 12);
         }
         Show();

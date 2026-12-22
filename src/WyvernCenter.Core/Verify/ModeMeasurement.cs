@@ -21,7 +21,12 @@ public enum MeasureEvent { None, SwitchNow, CoolDown, Resume, Finished, Stopped 
 /// </summary>
 public sealed class ModeMeasurement
 {
-    public const int WarmupSeconds = 5, MeasureSeconds = 10, StopAtC = 95, MinSamples = 4;
+    /// <summary>
+    /// A CPU runs above its limit for its first tens of seconds of load (turbo; 28 s on most, 56 s on some). The first level
+    /// waits that out: measured earlier, the CPU's own slowing down would look like the level's doing.
+    /// </summary>
+    public const int WarmupSeconds = 50;
+    public const int MeasureSeconds = 10, StopAtC = 95, MinSamples = 4;
     public const int CurrentPhaseSeconds = WarmupSeconds + MeasureSeconds;
     public const int TestPhaseSeconds = 30;
     /// <summary>When, in the test level, the firmware's bytes are read again (to see what the level changed).</summary>
@@ -36,6 +41,9 @@ public sealed class ModeMeasurement
     /// <summary>The longest wait for the CPU to cool down before a lighter try.</summary>
     public const int CoolDownSeconds = 60;
     private const double LightestShare = 0.25;
+    /// <summary>No sample for this long: the laptop slept, or the readings stopped. What was measured no longer compares.</summary>
+    public const int StallSeconds = 20;
+    public const string StalledReason = "the readings paused, maybe because the laptop slept";
 
     private readonly List<MonitorSample> _steady = new();
     /// <summary>Per phase: CPU watts seen in each 5 s bucket.</summary>
@@ -49,7 +57,12 @@ public sealed class ModeMeasurement
 
     private int PhaseLength => Phase == 1 ? CurrentPhaseSeconds : TestPhaseSeconds;
 
-    public ModeMeasurement(DateTime start) => _phaseStart = start;
+    private DateTime _lastSample;
+
+    public ModeMeasurement(DateTime start) => _phaseStart = _lastSample = start;
+
+    /// <summary>The samples stopped coming: the caller must end the measurement (no sample will).</summary>
+    public bool Stalled(DateTime now) => Phase < 3 && !_waitingForSwitch && (now - _lastSample).TotalSeconds > StallSeconds;
 
     /// <summary>1 = current level, 2 = test level, 3 = ended.</summary>
     public int Phase { get; private set; } = 1;
@@ -60,6 +73,12 @@ public sealed class ModeMeasurement
     public MeasureEvent Sample(MonitorSample s, DateTime now, bool failsafe)
     {
         if (Phase == 3 || _waitingForSwitch) return MeasureEvent.None;
+        if (Stalled(now))
+        {
+            Stop(StalledReason);
+            return MeasureEvent.Stopped;
+        }
+        _lastSample = now;
         if (_coolingSince is { } since)
         {
             if (!failsafe && s.CpuTemp is > 0 and < Features.ThermalFailsafe.ReleaseBelow)
@@ -134,7 +153,7 @@ public sealed class ModeMeasurement
         if (Phase == 3) return;
         _waitingForSwitch = false;
         Phase = 2;
-        _phaseStart = now;
+        _phaseStart = _lastSample = now;
     }
 
     public void Stop(string reason)
@@ -168,9 +187,8 @@ public sealed class ModeMeasurement
     }
 
     /// <summary>
-    /// Yes when CPU power (15 %) or clock (10 %) clearly differs between the two levels, No when they were measured
-    /// and didn't, Skipped when there weren't enough readings to say, or when a lighter load (<paramref name="loadShare"/>
-    /// below 1) showed no difference: it may simply not have reached either level's limits.
+    /// Yes when CPU power (15 %) or clock (10 %) clearly differs between the two levels, else Skipped. Never No: the
+    /// level was set and read back, and no difference may just as well come from the battery, a light load or a profile.
     /// </summary>
     public static (StepAnswer Answer, string Summary) Verdict(LoadReading? before, LoadReading? after, string fromName, string toName, double loadShare = 1)
     {
@@ -182,7 +200,26 @@ public sealed class ModeMeasurement
         return Differs(before.Watts, after.Watts, 0.15) || Differs(before.Mhz, after.Mhz, 0.10)
             ? (StepAnswer.Yes, "clear difference: " + summary)
             : loadShare < 1 ? (StepAnswer.Skipped, "no clear difference, but only a lighter load was possible: " + summary)
-            : (StepAnswer.No, "no clear difference: " + summary);
+            : (StepAnswer.Skipped, "no clear difference: " + summary);
+    }
+
+    /// <summary>The performance-level step's result: the answer, what the user sees, and the note for the report.</summary>
+    /// <param name="accepted">The test level was set and read back.</param>
+    /// <param name="held">It was still set at the end (another program can change it back).</param>
+    /// <param name="powerChanged">The charger was plugged in or out meanwhile.</param>
+    /// <param name="stopped">Why it ended early; null when it ran to the end.</param>
+    public (StepAnswer Answer, string Shown, string Note) Result(bool accepted, bool held, bool powerChanged, string? stopped, string from, string to)
+    {
+        if (!accepted)
+            return (StepAnswer.Skipped, stopped is null ? "The laptop didn't take another level." : $"Not tested: {stopped}.", "stopped: " + (stopped ?? "level refused"));
+        if (stopped is not null) return (StepAnswer.Skipped, $"The level can be set. Its effect wasn't measured: {stopped}.", "stopped: " + stopped);
+        var (answer, note) = Verdict(Before, After, from, to, LoadShare);
+        if (!held)
+            return (StepAnswer.Skipped, "The level can be set, but another program changed it during the test. Close MSI Center or Dragon Center and try again.",
+                "the level was changed by something else during the test; " + note);
+        if (powerChanged)
+            return (StepAnswer.Skipped, "The level can be set. The charger was plugged in or out, so its effect couldn't be compared.", "power source changed during the test; " + note);
+        return (answer, answer == StepAnswer.Yes ? "Works: the level changed the CPU's power." : "The level can be set. This test couldn't show a difference.", note);
     }
 
     public static string Show(LoadReading r)

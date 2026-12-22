@@ -9,7 +9,7 @@ namespace WyvernCenter;
 /// Live readings: where the watts go (power draw), then a graph per metric for the last two minutes with its current,
 /// min and max. Opens beside the main window at its height; the graphs fill it.
 /// </summary>
-public sealed class MonitorForm : Form, IFitsHeight
+public sealed class MonitorForm : ScrollForm, IFitsHeight
 {
     private static readonly (string Key, string Title, string Unit, string Format, Color Color, double? FixedMax)[] Tiles =
     {
@@ -77,7 +77,7 @@ public sealed class MonitorForm : Form, IFitsHeight
             tiles.Add(tile);
             Controls.Add(tile);
         }
-        LayTiles(Theme.S(150));
+        LayTiles(Theme.S(150), v => v); // before Windows Forms scales it all for the screen
         ResumeLayout(false);
 
         app.SampleArrived += UpdateAll;
@@ -92,8 +92,9 @@ public sealed class MonitorForm : Form, IFitsHeight
         UpdateAll();
     }
 
-    private void LayTiles(int tileH)
+    private void LayTiles(int tileH, Func<int, int> px)
     {
+        int pad = px(this.pad), gap = px(this.gap), tileW = px(this.tileW), tilesTop = px(this.tilesTop);
         for (var i = 0; i < tiles.Count; i++)
             tiles[i].Bounds = new Rectangle(pad + (i % Cols) * (tileW + gap), tilesTop + (i / Cols) * (tileH + gap), tileW, tileH);
         var rows = (tiles.Count + Cols - 1) / Cols;
@@ -105,7 +106,7 @@ public sealed class MonitorForm : Form, IFitsHeight
     {
         var client = height - (Height - ClientSize.Height);
         var rows = (tiles.Count + Cols - 1) / Cols;
-        LayTiles(Math.Max(Theme.S(110), (client - tilesTop - pad - (rows - 1) * gap) / rows));
+        LayTiles(Math.Max(Dpi(Theme.S(110)), (client - Dpi(tilesTop) - Dpi(pad) - (rows - 1) * Dpi(gap)) / rows), Dpi);
     }
 
     private void UpdateTitle()
@@ -180,7 +181,7 @@ public sealed class MonitorForm : Form, IFitsHeight
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var px = Theme.Px(this);
             using var titleFont = Theme.UiFont(10f);
-            using var bigFont = new Font(Theme.MonoName, 0.9f * 14.5f * Theme.UserScale);
+            using var bigFont = new Font(Theme.MonoName, 0.9f * 14.5f * Theme.FontScale);
             using var smallFont = Theme.UiFont(9.25f);
             using var dim = new SolidBrush(Color.FromArgb(190, 190, 196)); // light grey: readable on the dark tiles
             using var fore = new SolidBrush(Theme.ForeMain);

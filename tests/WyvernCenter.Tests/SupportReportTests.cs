@@ -24,7 +24,7 @@ public class SupportReportTests
             [ScmClass.MasterBattery] = new[] { 0x12, 0x34 },
         },
         MsiServices: new[] { ("MSI Foundation Service", "Running") },
-        DsdtFile: "dsdt.aml");
+        Dsdt: new byte[] { 1, 2, 3 });
 
     [Fact]
     public void HasWhatAMaintainerNeedsToWriteAProfile()
@@ -34,7 +34,7 @@ public class SupportReportTests
         Assert.Contains("16W1EMS1.104", text);
         Assert.Contains("Generic", text);
         Assert.Contains("MSI_System", text);
-        Assert.Contains("[1] 0xC1", text);
+        Assert.Contains("MSI_System[0]    01 C1 8D", text);
         Assert.Contains("MSI_CPU: unreadable", text);
         Assert.Contains("MSI Foundation Service: Running", text);
         Assert.Contains("dsdt.aml", text);
@@ -45,7 +45,8 @@ public class SupportReportTests
     {
         var text = SupportReport.Build(Sample());
         Assert.DoesNotContain("Master_Battery", text);
-        Assert.DoesNotContain("0x34", text);
+        Assert.DoesNotContain("12 34", text);
+        Assert.DoesNotContain("1234", text);
     }
 
     [Fact]
@@ -62,4 +63,5 @@ public class SupportReportTests
         var with = SupportReport.Build(Sample() with { PowerTuning = "not found (no Intel Dynamic Tuning / DPTF driver or service)" });
         Assert.Contains("- Intel power tuning (Dynamic Tuning / DPTF): not found", with);
         Assert.DoesNotContain("Intel power tuning", SupportReport.Build(Sample()));
-    }}
+    }
+}

@@ -33,8 +33,8 @@ public class RealLaptopReplayTests : IDisposable
         var before = new Dictionary<(ScmClass, int), int>();
         foreach (var (c, values) in new[] { (ScmClass.System, system), (ScmClass.Cpu, cpu), (ScmClass.Vga, vga) })
             for (var i = 0; i < values.Length; i++) before[(c, i)] = scm[c, i] = values[i];
-        return (new EcController(profile, new EcAccess(scm), new SnapshotStore(Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".json")),
-            new WriteLog(Path.Combine(_dir, "l.txt")), canWrite: true, canTest: true), scm, before);
+        return (new EcController(profile, new EcAccess(scm), new SnapshotStore(Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".json"), memory: new()),
+            new WriteLog(Path.Combine(_dir, "no-log", "l.txt")), canWrite: true, canTest: true), scm, before);
     }
 
     private static void AllProfilesFailsafeAndRestore(EcController ec, FakeScm scm, Dictionary<(ScmClass, int), int> before)
@@ -96,7 +96,7 @@ public class RealLaptopReplayTests : IDisposable
                 var wmi2 = WyvernCenter.Core.Wmi2.Wmi2Ec.Detect(fw)!;
                 wmi2.WritesEnabled = true;
                 var ec = new EcController(ProfileCatalog.GenericFor(FirmwareInterface.Wmi2), new EcAccess(new FakeScm(), wmi2),
-                    new SnapshotStore(Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".json")), new WriteLog(Path.Combine(_dir, "l.txt")), canWrite: true);
+                    new SnapshotStore(Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".json"), memory: new()), new WriteLog(Path.Combine(_dir, "no-log", "l.txt")), canWrite: true);
                 foreach (var id in new[] { Presets.Battery, Presets.Balanced, Presets.Extreme })
                     Assert.All(new ProfileApplier(ec, new FakeCpuPower(), new FakeOverlay()).Apply(Presets.Create(id)),
                         r => Assert.True(r.Ok, $"{shift:X2} {fan:X2} {id} {r.Setting}: {r.Message}"));
@@ -112,7 +112,6 @@ public class RealLaptopReplayTests : IDisposable
     private static readonly HashSet<(string, string)> NotThatSetting = new()
     {
         ("16J9EMS1.112", "chargeLimit"), ("1799EMS1.112", "chargeLimit"),
-        ("1T91EMS1.101", "fanMode"),
     };
 
     [Theory]
@@ -133,17 +132,5 @@ public class RealLaptopReplayTests : IDisposable
                         refused.Add($"{line}: {names[i]} ({profile.Name})");
         }
         Assert.True(refused.Count == 0, string.Join(Environment.NewLine, refused));
-    }
-
-    [Fact]
-    public void TooHotToMeasure_ControlCanStillBeSwitchedOn_WhenTheLevelWasAccepted()
-    {
-        var (ec, _, _) = Laptop(ProfileCatalog.Generic, Bytes("00 02 00 00 00 00 00 82 03 0D 80"), Bytes("0D 32"), Bytes("0D 30"));
-        var steps = VerifyPlan.For(ec, false);
-        VerifyResult Level(StepAnswer a, bool accepted) => new("modeMeasure", "", a, "", accepted);
-        Assert.True(VerifyPlan.ProvesControl(steps, new[] { Level(StepAnswer.Skipped, true) }));
-        Assert.False(VerifyPlan.ProvesControl(steps, new[] { Level(StepAnswer.Skipped, false) }));
-        Assert.True(VerifyPlan.ProvesControl(steps, new[] { Level(StepAnswer.Yes, false) }));
-        Assert.False(VerifyPlan.ProvesControl(steps, new[] { new VerifyResult("sensors", "", StepAnswer.Yes, "") })); // readings prove nothing
     }
 }

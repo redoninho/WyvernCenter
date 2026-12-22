@@ -4,7 +4,7 @@ using WyvernCenter.UI;
 namespace WyvernCenter;
 
 /// <summary>Auto mode's choices: which profile each activity uses, on the charger and on battery. Changes save at once.</summary>
-public sealed class AutoProfilesForm : Form
+public sealed class AutoProfilesForm : ScrollForm
 {
     private static readonly Activity[] Activities = { Activity.Away, Activity.Light, Activity.Working, Activity.Gaming };
 
@@ -45,7 +45,7 @@ public sealed class AutoProfilesForm : Form
             "and whether a full-screen app is in front. It moves to a busier activity within seconds and back down only after a minute of calm, " +
             "so short bursts (opening an app) don't switch anything. Nothing is sent anywhere; app names aren't looked at.");
         var intro = L.Text("Pick the profile for each activity. The CPU itself still speeds up instantly when you click or type: " +
-                           "these choices are about fans, heat and battery. Hover a name for what counts as it.", Theme.ForeDim, 9f, 40);
+                           "these choices are about fans, heat and battery. Hover a name for more.", Theme.ForeDim, 9f, 58);
         intro.UseMnemonic = false;
         L.Space(4);
         L.Row(3, 20, i => new Label
@@ -117,7 +117,7 @@ public sealed class AutoProfilesForm : Form
         }
         lblNow.Text = app.AutoOn
             ? $"Now: {AppController.ActivityName(app.AutoActivity)}" + (app.AutoReason != "" ? $" ({app.AutoReason})" : "") + (app.ActiveProfile is { } now ? $" → {now.Name}" : "")
-            : "Auto mode is off: turn it on in the main window or the tray menu.";
+            : "Auto mode is off: turn it on in the main window.";
     }
 
     protected override void OnHandleCreated(EventArgs e)

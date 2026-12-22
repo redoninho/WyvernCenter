@@ -1,26 +1,44 @@
-using System.Text.Json;
-
 namespace WyvernCenter.Core.Safety;
 
 /// <summary>
-/// Original raw byte of every writable setting, captured before Wyvern Center first changes anything.
-/// Entries are only ever added, never replaced, so the file always holds the pre-Wyvern Center state.
+/// Original raw byte of every writable setting, captured before Wyvern Center first changes anything, and which of them
+/// it changed. Originals are only ever added, never replaced, so the file always holds the pre-Wyvern Center state. Kept
+/// per firmware and interface, with a backup copy that is used when the file is damaged.
 /// </summary>
 public sealed class SnapshotStore
 {
     private readonly string _path;
+    private readonly LaptopId? _laptop;
+    private readonly UndoFile _file;
 
-    public SnapshotStore(string path) => _path = path;
-
-    public bool Exists => File.Exists(_path);
-
-    public IReadOnlyDictionary<string, int> Load()
+    /// <param name="laptop">Whose originals these are; null = don't tell laptops apart (tests).</param>
+    /// <param name="legacyIsOurs">An older version's file (which names no firmware) is this laptop's: see <see cref="LaptopId.LegacyIsOurs"/>.</param>
+    /// <param name="flushToDisk">Off only for simulations: a power loss could then lose the file.</param>
+    /// <param name="memory">Only for simulations that run thousands of laptops: kept here, nothing on the disk.</param>
+    public SnapshotStore(string path, LaptopId? laptop = null, bool legacyIsOurs = true, bool flushToDisk = true, Dictionary<string, string>? memory = null)
     {
-        if (!File.Exists(_path)) return new Dictionary<string, int>();
-        return JsonSerializer.Deserialize<Dictionary<string, int>>(File.ReadAllText(_path)) ?? new Dictionary<string, int>();
+        _path = path;
+        _laptop = laptop;
+        _file = new UndoFile(path, laptop, backup: true, legacyIsOurs) { FlushToDisk = flushToDisk, Memory = memory };
     }
 
-    /// <summary>False when the file exists but can't be read (corrupt): callers must not guess or overwrite it.</summary>
+    /// <summary>The temporary changes still to be put back, next to the snapshot.</summary>
+    internal UndoFile Journal() => new(Path.ChangeExtension(_path, ".temporary.json"), _laptop, backup: false) { FlushToDisk = _file.FlushToDisk, Memory = _file.Memory };
+
+    public bool Exists => _file.Exists;
+
+    /// <summary>
+    /// The originals were damaged beyond reading, backup included: what is recorded from here on is how the laptop was
+    /// later, not before Wyvern Center.
+    /// </summary>
+    public bool Lost => _file.Load()?.Lost ?? true;
+
+    public IReadOnlyDictionary<string, int> Load() => (_file.Load() ?? throw new InvalidDataException("snapshot damaged")).Values;
+
+    /// <summary>The settings Wyvern changed and hasn't put back.</summary>
+    public IReadOnlySet<string> Written => _file.Load()?.Written ?? new HashSet<string>();
+
+    /// <summary>False when the file exists but can't be read (damaged, or just now): callers must not guess.</summary>
     public bool TryLoad(out IReadOnlyDictionary<string, int> values)
     {
         try
@@ -35,37 +53,51 @@ public sealed class SnapshotStore
         }
     }
 
-    /// <summary>Adds entries for names not yet recorded. Returns how many were added, or -1 if the file is corrupt.</summary>
+    /// <summary>
+    /// Brings an older version's file to this format now, while what tells whose it is (<see cref="LaptopId.LegacyIsOurs"/>)
+    /// is still true. Never throws: it is tried again with the next change.
+    /// </summary>
+    public void MigrateLegacy()
+    {
+        try { if (_file.IsLegacy) _file.Update(_ => true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Adds entries for names not yet recorded. Returns how many were added.</summary>
     public int AddMissing(IEnumerable<(string Name, Func<int> Read)> candidates) => AddMissing(candidates, out _);
 
     /// <param name="recorded">The candidates that are in the snapshot afterwards (already there or just added).</param>
-    public int AddMissing(IEnumerable<(string Name, Func<int> Read)> candidates, out IReadOnlyCollection<string> recorded)
+    /// <param name="written">Also note them as changed by Wyvern.</param>
+    public int AddMissing(IEnumerable<(string Name, Func<int> Read)> candidates, out IReadOnlyCollection<string> recorded, bool written = false)
     {
         var present = new List<string>();
-        recorded = present;
-        if (!TryLoad(out var loaded)) return -1;
-        var current = new Dictionary<string, int>(loaded);
         var added = 0;
-        foreach (var (name, read) in candidates)
+        _file.Update(r =>
         {
-            if (current.ContainsKey(name)) { present.Add(name); continue; }
-            try
+            foreach (var (name, read) in candidates)
             {
-                current[name] = read();
-                added++;
-                present.Add(name);
+                if (r.Values.ContainsKey(name)) { present.Add(name); continue; }
+                try
+                {
+                    r.Values[name] = read();
+                    if (written) r.Written.Add(name);
+                    added++;
+                    present.Add(name);
+                }
+                catch
+                {
+                    // unreadable right now: try again before the next write
+                }
             }
-            catch
-            {
-                // unreadable right now: try again before the next write
-            }
-        }
-        if (added > 0)
-        {
-            var temp = _path + ".tmp"; // the folder is the app's to create: a missing one fails the write (fail closed)
-            File.WriteAllText(temp, JsonSerializer.Serialize(current, new JsonSerializerOptions { WriteIndented = true }));
-            File.Move(temp, _path, overwrite: true); // atomic replace: a crash never leaves a half-written snapshot
-        }
+            return added > 0;
+        });
+        recorded = present;
         return added;
     }
+
+    /// <summary>Notes that Wyvern is about to change these.</summary>
+    public void MarkWritten(params string[] names) => _file.Update(r => names.Count(r.Written.Add) > 0);
+
+    /// <summary>These are back as they were.</summary>
+    public void MarkRestored(IEnumerable<string> names) => _file.Update(r => names.Count(r.Written.Remove) > 0);
 }

@@ -1,5 +1,6 @@
 using System.Security.AccessControl;
 using System.Security.Principal;
+using WyvernCenter.Core.Update;
 
 namespace WyvernCenter;
 
@@ -27,16 +28,26 @@ internal static class Program
         {
             // A simulated laptop next to the real copy: no instance lock, no show signal.
             ApplicationConfiguration.Initialize();
+            Demo.PretendScreen(args);
             Demo.ImportRealSettings();
             var demo = new AppController(startHidden: true);
             if (args.FirstOrDefault(a => a.StartsWith("--shots=", StringComparison.Ordinal)) is { } shots)
-                demo.Post(() => Demo.RunShots(demo, shots["--shots=".Length..], args.Contains("--after-set-up")));
+                demo.Post(() =>
+                {
+                    if (Demo.FakeScreen is null) Demo.RunShots(demo, shots["--shots=".Length..], args.Contains("--after-set-up"));
+                    else Demo.RunScreens(demo, shots["--shots=".Length..], args);
+                });
             else demo.Post(demo.ShowMain);
             Application.Run(demo);
             return;
         }
 #endif
+        ApplicationConfiguration.Initialize();
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => LogCrash(e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => { if (e.ExceptionObject is Exception ex) LogCrash(ex); };
         var afterUpdate = args.Contains("--after-update");
+        if (!TellUpdaterWeStarted(args)) return; // the old copy sees this one exit, and stays
         var waitForOld = afterUpdate || args.Contains(RestartedArg);
         var heldLock = AcquireInstanceLock(out var firstInstance);
         // Started by an update or a restart: the old copy is still quitting (putting fans back, finishing writes). Wait
@@ -47,20 +58,36 @@ internal static class Program
             Thread.Sleep(500);
             heldLock = AcquireInstanceLock(out firstInstance);
         }
-        using var instanceLock = heldLock;
         using var showSignal = OpenShowEvent();
-        if (!firstInstance)
+        while (!firstInstance)
         {
-            showSignal?.Set(); // already running: bring its window up
+            // Already running: bring its window up. Where that wouldn't help (an older version, another person's
+            // desktop), say so instead of doing nothing visible.
+            var (kind, message) = RunningCopies.Check();
+            if (kind == RunningCopy.Kind.Show) showSignal?.Set();
+            if (kind == RunningCopy.Kind.Show || args.Contains("--tray")) return;
+            if (MessageBox.Show(message, "Wyvern Center", MessageBoxButtons.RetryCancel, MessageBoxIcon.Information) != DialogResult.Retry) return;
+            for (var i = 0; !firstInstance && i < 20; i++) // it may still be quitting
+            {
+                if (i > 0) Thread.Sleep(500);
+                heldLock?.Dispose();
+                heldLock = AcquireInstanceLock(out firstInstance);
+            }
+        }
+        using var instanceLock = heldLock;
+
+        try { if (SecureStorage.RunningInstalled) UpdateInstaller.MarkIfFromOlderUpdater(SecureStorage.RunningDir, args); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        AppController app;
+        try { app = new AppController(startHidden: args.Contains("--tray")); }
+        catch (Exception ex) when (SecureStorage.RunningUnproven)
+        {
+            // A version that has never worked here, and the copy that installed it has quit: back to the one before.
+            LogCrash(ex);
+            if (!SecureStorage.StartOtherVersion()) throw;
+            Environment.Exit(1);
             return;
         }
-
-        ApplicationConfiguration.Initialize();
-        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-        Application.ThreadException += (_, e) => LogCrash(e.Exception);
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => { if (e.ExceptionObject is Exception ex) LogCrash(ex); };
-
-        var app = new AppController(startHidden: args.Contains("--tray"));
         if (afterUpdate) app.Post(app.AnnounceUpdated);
         if (args.Contains("--open=profiles")) app.Post(() => app.ShowProfiles());
         if (args.Contains("--open=settings")) app.Post(app.ShowSettings);
@@ -76,6 +103,29 @@ internal static class Program
         }
 
         Application.Run(app);
+    }
+
+    /// <summary>
+    /// Started by an update: checks that this version is whole and loads, then tells the old copy it may quit. False
+    /// when something is wrong: nothing is signalled and the old copy keeps running.
+    /// </summary>
+    private static bool TellUpdaterWeStarted(string[] args)
+    {
+        if (UpdateHandover.NameFrom(args) is not { } name) return true;
+        try
+        {
+            if (SecureStorage.MissingFile() is { } missing) throw new FileNotFoundException("Missing after the update: " + missing);
+            _ = WyvernCenter.Core.Profile.ProfileCatalog.Models.Count;
+            using (var window = new Form()) _ = window.Handle; // (the exception mode above must be set before any window)
+            using var signal = EventWaitHandle.OpenExisting(name);
+            signal.Set();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LogCrash(ex);
+            return false;
+        }
     }
 
     /// <summary>

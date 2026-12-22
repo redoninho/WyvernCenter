@@ -108,9 +108,14 @@ public class RSlider : Control
         Capture = false;
     }
 
+    /// <summary>
+    /// The wheel moves the slider only after it was clicked and while the mouse is on it; in a window that scrolls, never:
+    /// there the wheel belongs to the window (an unhandled wheel message goes on to it).
+    /// </summary>
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
+        if (!Focused || !ClientRectangle.Contains(e.Location) || FindForm() is ScrollForm { Scrolls: true }) return;
         Value += Math.Sign(e.Delta) * SmallStep;
         if (e is HandledMouseEventArgs h) h.Handled = true;
     }

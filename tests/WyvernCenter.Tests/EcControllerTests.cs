@@ -212,15 +212,18 @@ public class EcControllerTests : IDisposable
         Assert.True(sw.ElapsedMilliseconds < 200, $"IsAvailable blocked for {sw.ElapsedMilliseconds} ms");
     }
 
+    /// <summary>Damaged beyond reading: never a permanent lock, never silent, and never overwritten without a copy.</summary>
     [Fact]
-    public void Snapshot_CorruptFileDoesNotBlockWrites()
+    public void Snapshot_DamagedFileIsKeptAside_AndANewOneStarted()
     {
         File.WriteAllText(SnapPath, "{ not json");
         _scm[ScmClass.System, 7] = 0xC1;
         var c = Controller();
-        Assert.Equal(SetOutcome.Ok, c.Set("shiftMode", 0xC0).Outcome);
-        Assert.Equal("{ not json", File.ReadAllText(SnapPath)); // kept for inspection, never overwritten
         Assert.False(c.CanRestore);
+        Assert.Equal(SetOutcome.Ok, c.Set("shiftMode", 0xC0).Outcome);
+        Assert.Equal("{ not json", File.ReadAllText(SnapPath + ".damaged"));
+        Assert.True(c.OriginalsLost);
+        Assert.True(c.CanRestore);
     }
 
     [Fact]
@@ -284,7 +287,7 @@ public class EcControllerTests : IDisposable
             scm[kbd.Class!.Value, kbd.Index!.Value] = 0x83;
             var store = new SnapshotStore(Path.Combine(dir, "s.json"));
             var ec = new EcController(profile, new EcAccess(scm), store, new WriteLog(Path.Combine(dir, "l.txt")), canWrite: true);
-            scm.FailReads = (kbd.Class!.Value, kbd.Index!.Value, 1);   // its own snapshot read fails once
+            scm.FailReads = (kbd.Class!.Value, kbd.Index!.Value, 3);   // its own snapshot read keeps failing
             var first = ec.Set("kbdBacklight", 1);
             Assert.False(first.Ok);                                        // original unknown: refuse rather than lose it
             Assert.Equal(0x83, scm[kbd.Class!.Value, kbd.Index!.Value]);

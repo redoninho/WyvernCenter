@@ -33,14 +33,7 @@ public sealed class CurveEditor : Control
     public string? OverlayText { get => overlayText; set { overlayText = value; Invalidate(); } }
     private string? overlayText;
 
-    /// <summary>A click on the dimmed curve does something (e.g. opens the set-up that unlocks it): raises <see cref="LockedClick"/>.</summary>
-    public bool LockedClickable { get => lockedClickable; set { lockedClickable = value; UpdateCursor(); } }
-    private bool lockedClickable;
-
-    /// <summary>The user clicked the curve while it was dimmed and <see cref="LockedClickable"/>.</summary>
-    public event EventHandler? LockedClick;
-
-    private void UpdateCursor() => Cursor = !dimmed || lockedClickable ? Cursors.Hand : Cursors.Default;
+    private void UpdateCursor() => Cursor = !dimmed ? Cursors.Hand : Cursors.Default;
 
     /// <summary>Live position: current temperature (°C) and fan value (0–150). Null hides the marker.</summary>
     public (int Temp, int Fan)? Live { get => live; set { live = value; Invalidate(); } }
@@ -235,11 +228,7 @@ public sealed class CurveEditor : Control
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
-        if (dimmed)
-        {
-            if (lockedClickable && e.Button == MouseButtons.Left) LockedClick?.Invoke(this, EventArgs.Empty);
-            return;
-        }
+        if (dimmed) return;
         var best = -1;
         var bestDist = float.MaxValue;
         for (var i = 0; i < 6; i++)
@@ -265,7 +254,7 @@ public sealed class CurveEditor : Control
             var pt = PointAt(i);
             if (Math.Abs(pt.X - e.X) < 14 * px && Math.Abs(pt.Y - e.Y) < 14 * px) { near = i; break; }
         }
-        if (near != hoverPoint) { hoverPoint = near; Cursor = near >= 0 ? Cursors.SizeNS : dimmed && !lockedClickable ? Cursors.Default : Cursors.Hand; Invalidate(); }
+        if (near != hoverPoint) { hoverPoint = near; Cursor = near >= 0 ? Cursors.SizeNS : dimmed ? Cursors.Default : Cursors.Hand; Invalidate(); }
     }
 
     protected override void OnMouseLeave(EventArgs e)

@@ -59,6 +59,7 @@ public sealed class UiLayout
             Cursor = Cursors.Help,
         };
         title.Width = Math.Min(title.Width, w + S(2));
+        title.Tag = icon; // Header leaves room for it
         host.Controls.Add(icon);
         icon.BringToFront();
         // The "?" stays right after the title when the title's text (and so its width) changes.
@@ -118,10 +119,11 @@ public sealed class UiLayout
             right.SetBounds(edge - w, right.Top, w, right.Height);
             // The title is as wide as its own text (never stretched over the "?" that may follow it), up to the right text.
             int own = TextRenderer.MeasureText(title.Text, title.Font).Width + S(2);
-            title.Width = Math.Max(S(40), Math.Min(own, right.Left - title.Left - S(6)));
+            title.Width = Math.Max(S(40), Math.Min(own, right.Left - title.Left - S(6) - (title.Tag is Label ? S(24) : 0)));
         }
         right.TextChanged += (_, _) => Fit();
         title.TextChanged += (_, _) => Fit();
+        title.HandleCreated += (_, _) => Fit(); // again once Windows Forms has scaled the window (text is measured already scaled)
         Fit();
         Y += S(32);
         return (title, right);

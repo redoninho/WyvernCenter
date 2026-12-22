@@ -41,15 +41,13 @@ It lives in the tray, uses about 20 MB of RAM in the background, and installs no
   It ships with five presets (Battery, Quiet, Balanced, Performance, Extreme), and you can add up to two of your own.
   Presets scale to your CPU and GPU: clock caps are fractions of your CPU's base and top speed and your GPU's top
   clock, power caps a fraction of your GPU's limit, and fan curves are percentages.
-- **Profile hotkey** (Ctrl + Alt + P by default): cycles through profiles, with a small popup. Works from any app,
+- **Profile hotkey** (Ctrl + Alt + Shift + P by default): cycles through profiles, with a small popup. Works from any app,
   even in a game.
 - **Fan curves:** drag the six points per fan, with a live marker showing where each fan is now.
 - **Thermal failsafe:**
   - at 95 °C, both fans go to full speed;
   - your settings come back at 85 °C.
 
-  On models in experimental mode, fan curves can't be set yet: the failsafe only moves Silent fan mode to the
-  firmware's Auto mode.
 - **In-game overlay** (Ctrl + Alt + O):
   - FPS with 1% low and frame time, plus a graph of the last minute;
   - CPU and GPU clock, load, watts, temperature and fan RPM;
@@ -58,16 +56,16 @@ It lives in the tray, uses about 20 MB of RAM in the background, and installs no
 
   Each line can be switched on or off. You can adjust its opacity and corner, and clicks pass through it.
 - **Monitor:** where the watts go (CPU, RAM, GPU, screen, keyboard, fans, other), and two-minute graphs of every reading.
-- **Max Cooling:** all fans to full speed, like MSI's Cooler Boost, done through the firmware fan curves. Turning it
-  off puts your fans back.
+- **Max Cooling:** all fans to full speed: the firmware's Cooler Boost on newer laptops, the firmware fan curves on older
+  ones. Turning it off puts your fans back.
 - **Other controls:** keyboard backlight and screen refresh rate (automatic on charger and battery).
-- **Set up this laptop / Verify my laptop** (the main window on a laptop without a profile, or Settings → This laptop):
-  a guided check. Wyvern shows what it reads, you press a few keys, then it tries each setting for a few seconds and
-  puts it back. On newer laptops it also measures the two things fan curves depend on (which setting switches custom
-  curves on, and whether the laptop counts fan speed to 100 or 150) by watching the fan's RPM. When it finishes, a
-  laptop without a profile can switch control on with its own measured values.
-- **Support report** (the wizard's last page, or Settings → This laptop → Send support report): the model, firmware
-  version and firmware readings; no serial numbers or personal data. Wyvern Center sends nothing itself. The window
+- **Calibration:** on a new laptop the first start opens a window that tries each setting for a moment, puts it back, and
+  lists what works on your laptop. No questions, a minute at most; the fans get loud for a few seconds. You can skip it:
+  nothing is locked without it. Run it again in Settings → This laptop → Calibrate.
+- **Check my laptop** (Settings → This laptop, optional): a longer check that also measures the performance level under load
+  and asks whether the keyboard light changed. Its results go into the support report.
+- **Support report** (the last page of either check, or Settings → This laptop → Send support report): the model, firmware
+  version, readings, power settings, what the check found and what Wyvern changed; no serial numbers or personal data. Wyvern Center sends nothing itself. The window
   opens a new email to info@noptic.net in Gmail, Outlook.com or your email app (the report is already copied: paste
   and send), or gives you the address, the text and the two files to send by hand, or the GitHub form.
 - **Restore:** every original value is saved before Wyvern Center first changes it, and *Restore original settings* puts
@@ -78,27 +76,22 @@ It lives in the tray, uses about 20 MB of RAM in the background, and installs no
 | Laptop | EC firmware | Status |
 |---|---|---|
 | MSI GF63 Thin 10SC | `16R5EMS1.102` | Supported |
-| MSI GS66 Stealth 10S | `16V1EMS1.111` | Supported (fan curves read-only) |
+| MSI GS66 Stealth 10S | `16V1EMS1.111` | Supported |
 | MSI Thin 15 B12UCX | `16R8IMS2.116` | Supported (first 11th-gen-and-later model; battery limit without MSI software) |
 
-Other MSI laptops start in **read-only mode**: temperatures and fans are shown, nothing is written.
-**Settings → This laptop** then offers two things:
+Other MSI laptops work too, with a general profile (or that of the same board): performance level, fan curves, Max Cooling,
+keyboard backlight and battery limit, where the laptop has them. Nobody has confirmed those exact models yet, so Wyvern
+checks that each current value looks like the setting it expects before changing it, and leaves it alone if not. Nothing is
+changed until the calibration runs (it puts everything back) or you pick something.
 
-- **Allow changes (experimental):**
-  - Same board, different firmware version: uses that model's profile.
-  - Any other MSI laptop: uses the generic profile. It covers performance mode, fan mode, keyboard backlight and (with
-    MSI's Dragon Center service switched on) the battery limit, using MSI's standard encoding. Before each write it checks
-    that the current value looks like that setting, and refuses if not. It never changes fan curves, because their scale
-    differs between models.
-  - Newer laptops (11th gen and later): the generic profile covers performance level, keyboard backlight, Max Cooling
-    (the firmware's Cooler Boost) and the battery limit, all straight through the firmware. Fan mode and fan curves need
-    a profile for the model.
+**Settings → This laptop:**
 
-    Turning experimental mode off restores the original values first.
-- **Create support report:** saves your laptop's firmware details (`report.md` and `dsdt.aml` in
+- **Allow changes on this laptop** is on. Switch it off and your original settings come back and Wyvern only shows readings.
+  Where changes can't be made at all (not run as administrator, a firmware interface Wyvern doesn't know yet), it says why.
+- **Send support report** saves your laptop's firmware details (`report.md` and `dsdt.aml` in
   `C:\Program Files\Wyvern Center\data\reports\<model date>`). Attach them to a
   ["Support my laptop" issue](.github/ISSUE_TEMPLATE/new-model.yml), or email them to info@noptic.net, so the model can
-  be added properly. See [docs/adding-a-model.md](docs/adding-a-model.md).
+  be confirmed. See [docs/adding-a-model.md](docs/adding-a-model.md).
 
 Non-MSI laptops aren't supported.
 
@@ -108,11 +101,12 @@ Non-MSI laptops aren't supported.
    [Releases page](../../releases) and unzip it. Every release is built from this repository by GitHub Actions, with a
    SHA-256 checksum and a build attestation (`gh attestation verify WyvernCenter-<version>-folder.zip -R redoninho/WyvernCenter`).
    The exe isn't code-signed yet, so SmartScreen asks first: **More info → Run anyway**.
+   On a Windows 11 PC with **Smart App Control** switched on, Windows blocks unsigned apps and Wyvern Center won't start.
    (`WyvernCenter-<version>.zip`, the single exe, is only there so copies older than 0.6 can update.)
 2. Run `WyvernCenter.exe` from the unzipped folder and accept the administrator prompt; firmware access needs admin rights.
    It copies itself to `C:\Program Files\Wyvern Center\app-<version>` (every file checked against its file list) and
    carries on from there, so nothing it loads later comes from a folder other programs can write to. The unzipped
-   folder can be deleted afterwards.
+   folder can be deleted afterwards: Wyvern Center is in the Start menu (added once; delete the shortcut if you don't want it).
 3. Optional: **Settings → Startup** starts it at logon, without a UAC prompt. `C:\Program Files\Wyvern Center\WyvernCenter.exe` is a small launcher that starts the
    newest installed version: pin or shortcut that one, it stays put across updates. It is native code and removes the
    per-user .NET runtime settings (profiler DLLs, start-up hooks) before starting Wyvern Center, so the elevated copy
@@ -123,11 +117,11 @@ trusts. Packed into a single exe they lost them, so Defender scanned all ~147 MB
 open. Only Wyvern's own few files (under 1 MB) are unknown to Defender now.
 
 **Updates** (from 0.5.4): Wyvern Center asks GitHub for the latest release at start-up and once a day (only its version
-number is sent; switch it off in **Settings → Updates**). When a newer one is out, the tray says so and **Update** downloads
+number is sent; switch it off in **Settings → Updates**). When a newer one is out, a window offers it (at most once a day, never over a full-screen game; "Skip this one" silences that version) and **Update** downloads
 it from this repository's Releases, checks the zip against the release's SHA-256 checksum and every file in it against the
 file list the maintainer signed (from 0.6; before, the single exe was signed from 0.5.5), puts it in its own folder in
-`C:\Program Files\Wyvern Center` next to the running copy, moves the startup task to it and restarts; the older folder is
-removed at the next start. Nothing installs without
+`C:\Program Files\Wyvern Center` next to the running copy, and hands over to it once the new version is up; if it doesn't
+start, the running copy stays. The older folder is removed after that. Nothing installs without
 that click. The signature is made offline with a key that never goes to GitHub (`tools/sign-release.ps1`, public key in
 `UpdateSignature.cs`), so a release someone else managed to publish here would not be installed.
 
@@ -141,7 +135,7 @@ active; hover it to see which ones to set to Disabled. Wyvern Center never chang
 | What | How |
 |---|---|
 | Fans, performance mode, keyboard, sensors | The firmware's `SCM0` WMI data blocks (`MSI_System`, `MSI_CPU`, …), which map one-to-one onto EC registers. Read through MSI's `root\WMI` classes, or by firmware GUID when those aren't installed. No driver and no MSI software needed. |
-| Newer laptops (11th gen and later) | The firmware's WMI v2 interface (`MSI_ACPI`), called by GUID. Full control on models with a profile; the basics elsewhere with the experimental option. |
+| Newer laptops (11th gen and later) | The firmware's WMI v2 interface (`MSI_ACPI`), called by GUID. Interface version 2 is supported; laptops with a newer version show readings only for now. |
 | Battery charge limit (10th gen and older) | Not exposed by the firmware, so it goes through MSI's own Dragon Center service (`MSI Foundation Service`), the way Dragon Center sets it. Opt-in (Settings → This laptop), off by default. Wyvern starts the service only for the change, stops it about 10 s later and sets it back to Disabled if it was. Wyvern remembers the limit and puts it back at start-up if the laptop lost it. MSI's firmware only starts charging again 10 % below the limit, so when you plug in a few percent under it Wyvern raises the limit briefly and puts it back once the battery gets there (also before shutdown and sleep). Note that this MSI service has known security issues (CVE-2026-37452/-37453/-37454) while it runs. |
 | Max Cooling | Wyvern's Cooler Boost: both fan curves to full speed through the firmware, put back when turned off. |
 | CPU clock and turbo | Windows power plan settings (`PROCFREQMAX`, `PERFBOOSTMODE`, …) and the Windows power mode. |
@@ -153,7 +147,8 @@ Safety rules the code follows:
 - every setting is on a per-model whitelist with allowed values;
 - every write is read back;
 - the original values are snapshotted before the first write;
-- a setting that fails once is not retried that session;
+- a setting that fails once is not retried that session, unless you run the calibration or the check again;
+- before each write on a model without its own profile, the current value must look like that setting, or it is left alone;
 - the thermal failsafe runs on its own thread.
 
 See [docs/research/gf63-thin-10sc.md](docs/research/gf63-thin-10sc.md) for how the firmware interface was mapped.

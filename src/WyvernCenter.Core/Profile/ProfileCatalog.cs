@@ -35,7 +35,26 @@ public static class ProfileCatalog
         var board = Board(firmwareVersion);
         if (board is not null && Models.FirstOrDefault(p => p.Interface == iface && p.Firmware.Any(f => Board(f) == board)) is { } sibling)
             return new ModelMatch(sibling, ModelSupport.SameBoard);
-        return new ModelMatch(GenericFor(iface), ModelSupport.Generic);
+        return new ModelMatch(ForBoard(GenericFor(iface), board), ModelSupport.Generic);
+    }
+
+    /// <summary>
+    /// Boards where MSI's own software uses another value than on every other laptop. Only with an owner's capture of
+    /// what MSI Center writes; the rest of the generic profile stays as it is.
+    /// </summary>
+    private static readonly (string Board, string Setting, string Value, int Byte)[] BoardValues =
+    {
+        // Raider GE68 HX 14VIG / Vector 16 HX: Super Battery is 0xC6, not 0xC2 (ghostdeck #104, MSI Center 2.0.48).
+        ("15M1IMS2", "shiftMode", "eco", 0xC6),
+    };
+
+    private static ModelProfile ForBoard(ModelProfile generic, string? board)
+    {
+        var settings = new Dictionary<string, SettingDef>(generic.Settings);
+        foreach (var (b, setting, value, raw) in BoardValues)
+            if (b == board && settings.TryGetValue(setting, out var s) && s.Values is { } values)
+                settings[setting] = s with { Values = new Dictionary<string, int>(values) { [value] = raw } };
+        return generic with { Settings = settings };
     }
 
     private static string? Board(string version)

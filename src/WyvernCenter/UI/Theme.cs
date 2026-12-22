@@ -51,15 +51,22 @@ public static class Theme
     /// <summary>User interface scale on top of Windows DPI scaling (Extra settings → UI scale).</summary>
     public static float UserScale { get; set; } = 1f;
 
+    /// <summary>What font sizes are multiplied by (Windows adds the screen's own scaling to fonts by itself).</summary>
+    public static float FontScale =>
+#if DEBUG
+        Demo.FakeDpi / 96f *
+#endif
+        UserScale;
+
     /// <summary>Pixels per layout unit for a control: monitor DPI times the user scale.</summary>
     public static float Px(Control c) => c.DeviceDpi / 96f * UserScale;
 
     /// <summary>Scale a 96-DPI layout value by the user scale (DPI is handled by WinForms autoscaling).</summary>
     public static int S(int value) => (int)Math.Round(value * UserScale);
 
-    public static Font IconFont(float size) => new(IconFontName, size * UserScale);
+    public static Font IconFont(float size) => new(IconFontName, size * FontScale);
     /// <summary>Everything is set in the terminal font, a touch smaller than the old Segoe sizes (mono runs wide).</summary>
-    public static Font UiFont(float size, FontStyle style = FontStyle.Regular) => new(MonoName, size * 0.95f * UserScale, style);
+    public static Font UiFont(float size, FontStyle style = FontStyle.Regular) => new(MonoName, size * 0.95f * FontScale, style);
 
     /// <summary>Mixes <paramref name="c"/> into <paramref name="back"/> (amount 0..1): soft tints for selected things.</summary>
     public static Color Blend(Color c, Color back, float amount) => Color.FromArgb(
@@ -94,6 +101,9 @@ public static class Theme
 
     [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
     static extern int SetWindowTheme(IntPtr hwnd, string? appName, string? idList);
+
+    /// <summary>A window's own scrollbars in Windows' dark look instead of white.</summary>
+    public static void DarkScrollBars(IntPtr handle) => SetWindowTheme(handle, "DarkMode_Explorer", null);
 
     /// <summary>Dark scrollbars and common-control chrome.</summary>
     public static void DarkControl(Control c) =>

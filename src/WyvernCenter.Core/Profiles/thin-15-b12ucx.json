@@ -37,14 +37,19 @@
           "0x82",
           "0x83",
           "0x84",
+          "0x85",
+          "0x86",
           "0xC0",
           "0xC1",
           "0xC2",
           "0xC3",
-          "0xC4"
+          "0xC4",
+          "0xC5",
+          "0xC6"
         ]
       },
       "verified": true,
+      "testable": true,
       "note": "EC 0xD2. Measured: Normal (0xC1) 39 W / 4.2 GHz, Super Battery (0xC2) 10 W / 1.9 GHz. Extreme 0xC4 per msi-ec CONF_G2_6."
     },
     "fanMode": {
@@ -54,16 +59,20 @@
       "values": {
         "auto": "0x0D",
         "silent": "0x1D",
-        "advanced": "0x4D"
+        "advanced": "0x4D",
+        "advancedAlt": "0x8D"
       },
       "expect": {
         "mask": "0x0F",
         "values": [
           "0x0D"
+        ],
+        "bytes": [
+          "0x00"
         ]
       },
       "verified": true,
-      "note": "EC 0xD4: auto 0x0D, silent 0x1D; custom curves 0x4D (bit 6 set, bit 7 clear): MSI Center's 2022 fan module writes it, YAMDCC's EC notes call it required, and the fans followed it on a Thin 15 B12UCX and a GP66 Leopard 11UH. (MSI Center's 2026 module writes 0x8D instead, bit 7; the firmware accepts both. Back to auto is always the whole byte 0x0D.) Written only if the current byte's low nibble is 0xD."
+      "note": "EC 0xD4: auto 0x0D, silent 0x1D; custom curves 0x4D (bit 6 set, bit 7 clear): MSI Center's 2022 fan module writes it, YAMDCC's EC notes call it required, and the fans followed it on a Thin 15 B12UCX and a GP66 Leopard 11UH. (MSI Center's 2026 module writes 0x8D instead, bit 7; the firmware accepts both, so 0x8D is tried where the fans do not follow a curve with 0x4D. Back to auto is always the whole byte 0x0D.) Written only if the current byte's low nibble is 0xD, or the byte is 0x00 (five models' dumps; two of them read 0x0C/0x0D at other times)."
     },
     "kbdBacklight": {
       "route": "wmi2",
@@ -78,6 +87,7 @@
         ]
       },
       "verified": true,
+      "testable": true,
       "note": "EC 0xD3 low 2 bits. Wizard: 3 -> 0 accepted and seen, put back."
     },
     "coolerBoost": {
@@ -87,6 +97,7 @@
       "min": 0,
       "max": 1,
       "verified": true,
+      "testable": true,
       "note": "EC 0x98 bit 7. Wizard: fan 2774 -> 6233 RPM, put back."
     },
     "chargeLimit": {
@@ -96,6 +107,7 @@
       "min": 50,
       "max": 100,
       "verified": true,
+      "testable": true,
       "note": "EC 0xD7: bit 7 kept, low 7 bits = percent (0 = never set). Wizard: 100 accepted and read back. Written only if bit 7 is set.",
       "expect": {
         "mask": "0x80",

@@ -9,6 +9,8 @@ namespace WyvernCenter.Launcher
     {
         public const string ExeName = "WyvernCenter.exe";
         public const string ManifestName = "WyvernCenter.manifest";
+        /// <summary>In a version's folder until that version has been up and running once (UpdateInstaller.NotStartedName).</summary>
+        public const string NotStartedName = "not-started-yet";
 
         private const char Backslash = (char)92;
 
@@ -36,11 +38,21 @@ namespace WyvernCenter.Launcher
         /// </summary>
         public static string NewestExe(string installDir)
         {
-            string best = null;
-            Version bestVersion = null;
+            var all = Candidates(installDir);
+            return all.Count == 0 ? null : all[0];
+        }
+
+        /// <summary>
+        /// Every exe worth trying, best first: the versions that have run before, newest first, then the ones that never
+        /// got going. A new version that can't start is so passed over, but still tried when there is nothing else.
+        /// </summary>
+        public static List<string> Candidates(string installDir)
+        {
+            var found = new List<KeyValuePair<Version, string>>();
+            var unproven = new List<KeyValuePair<Version, string>>();
             string[] dirs;
             try { dirs = Directory.GetDirectories(installDir, "app-*"); }
-            catch (Exception) { return null; }
+            catch (Exception) { return new List<string>(); }
             foreach (var dir in dirs)
             {
                 var version = ParseFolder(Path.GetFileName(dir));
@@ -50,11 +62,14 @@ namespace WyvernCenter.Launcher
                     if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) continue;
                     var exe = Path.Combine(dir, ExeName);
                     if (!File.Exists(exe) || !File.Exists(Path.Combine(dir, ManifestName))) continue;
-                    if (bestVersion == null || version > bestVersion) { bestVersion = version; best = exe; }
+                    (File.Exists(Path.Combine(dir, NotStartedName)) ? unproven : found).Add(new KeyValuePair<Version, string>(version, exe));
                 }
                 catch (Exception) { }
             }
-            return best;
+            found.Sort((a, b) => b.Key.CompareTo(a.Key));
+            unproven.Sort((a, b) => b.Key.CompareTo(a.Key));
+            found.AddRange(unproven);
+            return found.ConvertAll(f => f.Value);
         }
 
         /// <summary>

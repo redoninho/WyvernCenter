@@ -1,3 +1,4 @@
+using WyvernCenter.Core.Profile;
 using WyvernCenter.Core.Safety;
 
 namespace WyvernCenter.Core.Features;
@@ -11,17 +12,57 @@ public static class FanControl
     public static int[] ReadThresholds(EcController ec, string side) =>
         Enumerable.Range(0, FanCurveRules.Points).Select(i => ec.Get($"{side}CurveTemp{i}")).ToArray();
 
+    /// <summary>The fan mode value that does this; null when this model has none.</summary>
+    public static int? ModeValue(ModelProfile? profile, FanUse use) =>
+        profile?.Settings.GetValueOrDefault("fanMode")?.Values is { } v
+        && v.TryGetValue(use switch { FanUse.Custom => "advanced", FanUse.Alternative => "advancedAlt", _ => "auto" }, out var value) ? value : null;
+
+    /// <summary>What a fan mode value means; null for anything else (e.g. MSI's Silent).</summary>
+    public static FanUse? Running(ModelProfile? profile, int? fanMode)
+    {
+        foreach (var use in Enum.GetValues<FanUse>())
+            if (fanMode is int mode && ModeValue(profile, use) == mode) return use;
+        return null;
+    }
+
+    /// <summary>
+    /// The laptop's own fan control. Some firmwares go on following the last curve there, so the curve from before
+    /// Wyvern goes back too, where it was recorded and looks like one (else the last curve stays: a sound one).
+    /// Mode first: Wyvern's curve is never lowered while it is still the one in use.
+    /// </summary>
+    public static IReadOnlyList<SetResult> ToAutomatic(EcController ec)
+    {
+        if (ModeValue(ec.Profile, FanUse.Automatic) is not int auto)
+            return new[] { new SetResult("fanMode", SetOutcome.Rejected, "no automatic fan mode for this model") };
+        var mode = ec.Set("fanMode", auto);
+        if (mode.Ok)
+            foreach (var side in new[] { "cpu", "gpu" })
+            {
+                var original = Enumerable.Range(0, FanCurveRules.Points).Select(i => ec.Original($"{side}CurveSpeed{i}") ?? -1).ToList();
+                if (original[0] >= 0 && original[^1] is >= OriginalFloor and <= FanCurveRules.MaxValue && original.Zip(original.Skip(1)).All(p => p.Second >= p.First))
+                    ec.RestoreSnapshot(n => n.StartsWith(side + "CurveSpeed", StringComparison.Ordinal)); // each write is in the log
+            }
+        return new[] { mode };
+    }
+
+    /// <summary>A recorded curve that never gets this fast isn't put back (factory curves seen end at 75-150).</summary>
+    private const int OriginalFloor = 60;
+
     /// <summary>
     /// Validates both curves, writes them, then switches to advanced mode (the firmware follows the curve registers).
     /// Curves are given on the app's 0-150 scale and converted to the model's.
     /// </summary>
-    public static IReadOnlyList<SetResult> ApplyCurves(EcController ec, IReadOnlyList<int> cpuCurve, IReadOnlyList<int> gpuCurve)
+    public static IReadOnlyList<SetResult> ApplyCurves(EcController ec, IReadOnlyList<int> cpuCurve, IReadOnlyList<int> gpuCurve,
+        FanUse use = FanUse.Custom)
     {
         var profile = ec.Profile;
         if (!FanCurveRules.Writable(profile)) return Array.Empty<SetResult>(); // unconfirmed model: fans are left alone
-        var modes = profile?.Settings.GetValueOrDefault("fanMode")?.Values;
-        if (profile is null || modes is null || !modes.TryGetValue("advanced", out var advanced))
+        if (use == FanUse.Automatic) return ToAutomatic(ec);
+        if (profile is null || (ModeValue(profile, use) ?? ModeValue(profile, FanUse.Custom)) is not int advanced)
             return new[] { new SetResult("fanMode", SetOutcome.Rejected, "no advanced fan mode for this model") };
+        // The curves are useless without the mode that follows them: check it first, so nothing is half-applied.
+        if (!ec.Fits("fanMode"))
+            return new[] { new SetResult("fanMode", SetOutcome.Rejected, "this laptop's fan mode isn't recognised; fans left alone") };
 
         // Profiles hold speeds on the app's 0-150 scale; from here on they are on this model's own scale.
         IReadOnlyList<int> Ec(IReadOnlyList<int> curve) => curve.Select(v => FanPercent.ToEc(v, profile.Curve.MaxSpeed)).ToArray();
@@ -40,8 +81,9 @@ public static class FanControl
         foreach (var (side, userCurve) in curves)
         {
             var curve = FanCurveRules.WithTop(userCurve, FanCurveRules.TopPointUsable(ec, side));
-            var old = Enumerable.Range(0, curve.Length).Select(i => ec.TryGet($"{side}CurveSpeed{i}") ?? profile.Curve.MaxSpeed).ToArray();
-            var current = (int[])old.Clone();
+            // -1 = couldn't be read: written whatever it holds.
+            var current = Enumerable.Range(0, curve.Length).Select(i => ec.TryGet($"{side}CurveSpeed{i}") ?? -1).ToArray();
+            var old = current.Select(v => v < 0 ? profile.Curve.MaxSpeed : v).ToArray();
             for (var i = curve.Length - 1; i >= 0; i--)
                 if (!Write(Math.Max(old[i], curve[i]), i)) return results;
             for (var i = 0; i < curve.Length; i++)

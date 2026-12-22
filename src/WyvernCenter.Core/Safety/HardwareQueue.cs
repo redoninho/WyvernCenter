@@ -13,6 +13,7 @@ public sealed class HardwareQueue : IDisposable
     private readonly Thread _worker;
     private int _outstanding;
     private readonly ManualResetEventSlim _idle = new(true);
+    private readonly object _countLock = new(); // the count and _idle change together, or a new job could be called idle
 
     public HardwareQueue()
     {
@@ -52,7 +53,8 @@ public sealed class HardwareQueue : IDisposable
 
     private void Add(Action job)
     {
-        if (Interlocked.Increment(ref _outstanding) == 1) _idle.Reset();
+        lock (_countLock)
+            if (++_outstanding == 1) _idle.Reset();
         try
         {
             _jobs.Add(job);
@@ -75,7 +77,8 @@ public sealed class HardwareQueue : IDisposable
 
     private void Done()
     {
-        if (Interlocked.Decrement(ref _outstanding) == 0) _idle.Set();
+        lock (_countLock)
+            if (--_outstanding == 0) _idle.Set();
     }
 
     public void Dispose()

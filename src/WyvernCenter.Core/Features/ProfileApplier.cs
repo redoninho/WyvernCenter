@@ -28,6 +28,9 @@ public sealed class ProfileApplier
     private readonly IPowerOverlay? _overlay;
     private readonly bool _frequencyCapWorks;
 
+    /// <summary>How the fans are run at an MSI level (what was learned about this laptop); null = always the curve.</summary>
+    public Func<int?, FanUse>? FanUse { get; set; }
+
     public ProfileApplier(EcController ec, ICpuPower cpu, IPowerOverlay? overlay, bool frequencyCapWorks = true)
     {
         _ec = ec;
@@ -40,7 +43,8 @@ public sealed class ProfileApplier
     public IReadOnlyList<SetResult> Apply(Profile p, bool skipFans = false)
     {
         var results = new List<SetResult> { SetNamed("shiftMode", Profile.ShiftFor(p.Firmware)) };
-        if (!skipFans) results.AddRange(FanControl.ApplyCurves(_ec, p.CpuCurve, p.GpuCurve)); // nothing on unconfirmed models
+        if (!skipFans) results.AddRange(FanControl.ApplyCurves(_ec, p.CpuCurve, p.GpuCurve,
+            FanUse?.Invoke(_ec.TryGet("shiftMode")) ?? Features.FanUse.Custom)); // nothing on unconfirmed models
         // Fail closed: without the originals saved, Restore couldn't undo a (hidden) clock cap.
         try { _cpu.SaveOriginalsIfMissing(); }
         catch (Exception ex)

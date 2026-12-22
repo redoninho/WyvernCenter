@@ -347,7 +347,7 @@ public class UpdateDownloaderTests : IDisposable
         var data = Path.Combine(install, "data");
         foreach (var d in new[] { running, older, data }) Directory.CreateDirectory(d);
         File.WriteAllText(Path.Combine(data, "settings.json"), "{}");
-        File.WriteAllText(Path.Combine(install, "WyvernCenter.exe"), "old single exe");
+        using (var single = File.Create(Path.Combine(install, "WyvernCenter.exe"))) single.SetLength(147L * 1024 * 1024); // the old single exe
         File.WriteAllText(Path.Combine(install, "wpfgfx_cor3.dll"), "old companion");
         var staged = Path.Combine(dir, "staging", "app-0.6.1");
         Directory.CreateDirectory(staged);
@@ -383,7 +383,7 @@ public class UpdateDownloaderTests : IDisposable
         var launcher = UpdateInstaller.InstallLauncher(install, version);
         Assert.Equal(Path.Combine(install, "WyvernCenter.exe"), launcher);
         Assert.Equal("launcher", File.ReadAllText(launcher!));
-        Assert.Equal("old single exe", File.ReadAllText(Path.Combine(install, UpdateInstaller.OldName))); // renamed aside, not lost mid-way
+        Assert.False(File.Exists(Path.Combine(install, UpdateInstaller.LauncherTempName)));               // swapped in, nothing left over
         Assert.Equal(launcher, UpdateInstaller.InstallLauncher(install, version));                          // already there: nothing to do
 
         UpdateInstaller.CleanUp(install, Path.Combine(dir, "staging"), version, launcherInPlace: true);

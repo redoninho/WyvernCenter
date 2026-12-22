@@ -112,7 +112,7 @@ msi-ec's 21 layouts reduce to **two address families**:
 
 A WMI2 laptop resolves to `Profiles/generic-msi-wmi2.json`. That profile uses the §3 addresses, with sensors at 0x68/0x71/0x80/0x89 and tachometers from Get_Fan(0).
 
-**Read-only beta.** Three separate locks keep WMI2 laptops from being written:
+**Read-only beta (history, no longer so).** Until the write phase, three separate locks kept WMI2 laptops from being written:
 
 - `Wmi2Ec.WritesEnabled` is false.
 - Every WMI2 setting is `readOnly`.
@@ -120,7 +120,7 @@ A WMI2 laptop resolves to `Profiles/generic-msi-wmi2.json`. That profile uses th
 
 Support reports (and `msi-probe wmi2`) dump Get_WMI, Get_EC, all 256 EC RAM bytes, MSI's typed blocks, and a plain reading of the fan-mode byte.
 
-### Plan for the custom fan curve on WMI2 (write phase)
+### Plan for the custom fan curve on WMI2 (write phase; history, see the notes below it)
 
 The curve itself is written with MSI's own method, `Set_Fan(1/2)` with `Data[1..6]` = speeds, so its EC address doesn't matter. Only the custom fan mode value is open: 0x4D per MSI Center's code, 0x8D per msi-ec. Wyvern settles it per laptop instead of guessing:
 

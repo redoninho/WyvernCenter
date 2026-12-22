@@ -13,7 +13,7 @@ public class StartupTaskXmlTests
     [Fact]
     public void Build_StartsOnBatteryAndIsNeverStoppedByUnpluggingOrTimeLimit()
     {
-        var s = Settings(StartupTaskXml.Build(Exe, @"PC\user", "S-1-5-21-1"));
+        var s = Settings(StartupTaskXml.Build(Exe, "S-1-5-21-1"));
         Assert.Equal("false", s.Element(Ns + "DisallowStartIfOnBatteries")!.Value);
         Assert.Equal("false", s.Element(Ns + "StopIfGoingOnBatteries")!.Value);
         Assert.Equal("PT0S", s.Element(Ns + "ExecutionTimeLimit")!.Value);
@@ -23,9 +23,9 @@ public class StartupTaskXmlTests
     [Fact]
     public void Build_RunsElevatedAtThisUsersLogonWithTheTrayArgument()
     {
-        var doc = XDocument.Parse(StartupTaskXml.Build(Exe, @"PC\user", "S-1-5-21-1"));
+        var doc = XDocument.Parse(StartupTaskXml.Build(Exe, "S-1-5-21-1"));
         var root = doc.Root!;
-        Assert.Equal(@"PC\user", root.Element(Ns + "Triggers")!.Element(Ns + "LogonTrigger")!.Element(Ns + "UserId")!.Value);
+        Assert.Equal("S-1-5-21-1", root.Element(Ns + "Triggers")!.Element(Ns + "LogonTrigger")!.Element(Ns + "UserId")!.Value);
         var principal = root.Element(Ns + "Principals")!.Element(Ns + "Principal")!;
         Assert.Equal("S-1-5-21-1", principal.Element(Ns + "UserId")!.Value);
         Assert.Equal("HighestAvailable", principal.Element(Ns + "RunLevel")!.Value);
@@ -37,7 +37,7 @@ public class StartupTaskXmlTests
     [Fact]
     public void Build_EscapesXmlCharactersInPaths()
     {
-        var doc = XDocument.Parse(StartupTaskXml.Build(@"C:\A&B\<x>.exe", "a&b", "S-1"));
+        var doc = XDocument.Parse(StartupTaskXml.Build(@"C:\A&B\<x>.exe", "S-1"));
         Assert.Equal("\"C:\\A&B\\<x>.exe\"", doc.Root!.Element(Ns + "Actions")!.Element(Ns + "Exec")!.Element(Ns + "Command")!.Value);
     }
 
@@ -46,6 +46,6 @@ public class StartupTaskXmlTests
     {
         const string old = "<Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>true</StopIfGoingOnBatteries></Settings>";
         Assert.True(StartupTaskXml.NeedsRepair(old));
-        Assert.False(StartupTaskXml.NeedsRepair(StartupTaskXml.Build(Exe, @"PC\user", "S-1-5-21-1")));
+        Assert.False(StartupTaskXml.NeedsRepair(StartupTaskXml.Build(Exe, "S-1-5-21-1")));
     }
 }

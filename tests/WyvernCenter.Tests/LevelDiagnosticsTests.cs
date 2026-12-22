@@ -39,13 +39,13 @@ public class LevelDiagnosticsTests
     }
 
     [Fact]
-    public void FromWmi2_ReadsEveryEcByte()
+    public void FromWmi2_ReadsEveryEcByteButTheBatterys()
     {
         var fw = new FakeWmi2();
         fw.Ram[0xD2] = 0xC1;
         fw.Ram[0xEB] = 0x0F;
         var snap = FirmwareSnapshot.FromWmi2(Wmi2Ec.Detect(fw)!);
-        Assert.Equal(256, snap.Count);
+        Assert.Equal(256 - 50, snap.Count);
         Assert.Equal(0xC1, snap["EC 0xD2"]);
         Assert.Equal(0x0F, snap["EC 0xEB"]);
     }

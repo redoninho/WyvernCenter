@@ -4,8 +4,8 @@ namespace WyvernCenter.Core.Wmi2;
 
 /// <summary>
 /// Everything a WMI v2 laptop reports, for a support report: interface version, EC info, every EC RAM byte
-/// (Get_Data 0x00-0xFF) and the typed blocks MSI Center reads. Reads only. Battery methods are left out (they can
-/// hold serial numbers).
+/// (Get_Data 0x00-0xFF) and the typed blocks MSI Center reads. Reads only. Battery methods and the battery's own EC
+/// bytes are left out (they can hold serial numbers).
 /// </summary>
 public sealed record Wmi2Dump(
     int Major,
@@ -24,10 +24,14 @@ public sealed record Wmi2Dump(
         (Wmi2Method.GetPower, (byte)0),
     };
 
+    /// <summary>The EC bytes that mirror the battery's own data (capacity, voltage, wear...): never put in a report.</summary>
+    public static bool IsBattery(int offset) => offset is 0x31 or 0x32 or (>= 0x38 and <= 0x67);
+
     public static Wmi2Dump Read(Wmi2Ec ec)
     {
         var ram = Enumerable.Range(0, 256).Select(o =>
         {
+            if (IsBattery(o)) return null;
             try { return (int?)ec.ReadByte(o); }
             catch { return null; }
         }).ToList();
@@ -49,19 +53,21 @@ public sealed record Wmi2Dump(
         sb.AppendLine(Ec is null
             ? "- Get_EC: no answer"
             : $"- EC: {Ec.Firmware} (layout {Ec.EcRamMainVersion}.{Ec.EcRamSubVersion}, page changed {Ec.EcRamPageChanged}, TigerLake-class {Ec.TigerLakeClass})");
-        sb.AppendLine().AppendLine("EC RAM (Get_Data, offset → byte; ?? = refused):").AppendLine().AppendLine("```");
+        sb.AppendLine().AppendLine("EC RAM (Get_Data, offset → byte; ?? = refused, -- = battery data, left out):").AppendLine().AppendLine("```");
         sb.AppendLine("     " + string.Join(" ", Enumerable.Range(0, 16).Select(i => $"_{i:X}")));
         for (var row = 0; row < 16; row++)
-            sb.AppendLine($"{row:X}_   " + string.Join(" ", EcRam.Skip(row * 16).Take(16).Select(v => v is int b ? $"{b:X2}" : "??")));
+            sb.AppendLine($"{row:X}_   " + string.Join(" ", EcRam.Skip(row * 16).Take(16).Select((v, i) => IsBattery(row * 16 + i) ? "--" : v is int b ? $"{b:X2}" : "??")));
         sb.AppendLine("```").AppendLine();
         if (EcRam[0xD4] is int fan)
             sb.AppendLine($"Fan mode byte 0xD4 = 0x{fan:X2}: {FanModeText(fan)}").AppendLine();
-        sb.AppendLine("Typed blocks (payload after the status byte):").AppendLine().AppendLine("```");
+        sb.AppendLine("Typed blocks (payload after the status byte, without the zeros at the end):").AppendLine().AppendLine("```");
         foreach (var (name, data) in Blocks)
-            sb.AppendLine($"{name,-18} " + (data is null ? "refused" : string.Join(" ", data.Select(b => $"{b:X2}"))));
+            sb.AppendLine($"{name,-18} " + (data is null ? "refused" : string.Join(" ", Trimmed(data).Select(b => $"{b:X2}"))));
         sb.AppendLine("```");
         return sb.ToString();
     }
+
+    public static byte[] Trimmed(byte[] data) => data[..Math.Max(1, Array.FindLastIndex(data, b => b != 0) + 1)];
 
     /// <summary>
     /// What the fan mode byte says. A custom curve sets bit 6 in MSI Center's own code but bit 7 per msi-ec, so a

@@ -60,7 +60,7 @@ public class TesterReports1222Tests : IDisposable
     public void KeyboardLight_WorksWithBit7SetOrClear_AndIsHiddenForAnythingElse()
     {
         var (ms16q4, scm) = Laptop(0x82, 0x03);
-        Assert.Equal(2, VerifyPlan.For(ms16q4, true, ms16q4.Fits).Count(s => s.Setting == "kbdBacklight"));
+        Assert.Single(VerifyPlan.For(ms16q4, true, ms16q4.Fits), s => s.Setting == "kbdBacklight");
         Assert.True(ms16q4.Set("kbdBacklight", 0).Ok);
         Assert.Equal(0x00, scm[ScmClass.System, 8]);
         Assert.True(ms16q4.Set("kbdBacklight", 3).Ok);      // and on again: off isn't a dead end
@@ -72,7 +72,7 @@ public class TesterReports1222Tests : IDisposable
 
         var (gf65, _) = Laptop(0xC0, 0x83);
         Assert.True(gf65.Fits("kbdBacklight"));
-        Assert.Equal(2, VerifyPlan.For(gf65, true, gf65.Fits).Count(s => s.Setting == "kbdBacklight"));
+        Assert.Single(VerifyPlan.For(gf65, true, gf65.Fits), s => s.Setting == "kbdBacklight");
     }
 
     // ---- MSI level step on a laptop that reaches 95 °C at full load ----
@@ -96,7 +96,7 @@ public class TesterReports1222Tests : IDisposable
 
         var e = MeasureEvent.None;
         var t = 7;
-        for (; e == MeasureEvent.None && t < 60; t++) e = m.Sample(S(25, 85), T0.AddSeconds(t), false);
+        for (; e == MeasureEvent.None && t < 100; t++) e = m.Sample(S(25, 85), T0.AddSeconds(t), false);
         Assert.Equal(MeasureEvent.SwitchNow, e);
         Assert.Equal(25, m.Before!.Watts);              // nothing from the hot full-load try
         Assert.True(t >= 6 + ModeMeasurement.CurrentPhaseSeconds);
@@ -124,7 +124,7 @@ public class TesterReports1222Tests : IDisposable
     {
         var m = new ModeMeasurement(T0);
         m.Sample(S(45, 95), T0, false);
-        Assert.Equal(MeasureEvent.None, m.Sample(S(5, 90), T0.AddSeconds(ModeMeasurement.CoolDownSeconds - 1), false));
+        for (var t = 1; t < ModeMeasurement.CoolDownSeconds; t++) Assert.Equal(MeasureEvent.None, m.Sample(S(5, 90), T0.AddSeconds(t), false));
         Assert.Equal(MeasureEvent.Stopped, m.Sample(S(5, 90), T0.AddSeconds(ModeMeasurement.CoolDownSeconds), false));
     }
 
@@ -133,15 +133,15 @@ public class TesterReports1222Tests : IDisposable
     {
         var m = new ModeMeasurement(T0);
         for (var t = 0; t <= ModeMeasurement.CurrentPhaseSeconds; t++) m.Sample(S(30, 80), T0.AddSeconds(t), false);
-        m.Switched(T0.AddSeconds(20));
-        Assert.Equal(MeasureEvent.Stopped, m.Sample(S(30, 95), T0.AddSeconds(21), false));
+        m.Switched(T0.AddSeconds(65));
+        Assert.Equal(MeasureEvent.Stopped, m.Sample(S(30, 95), T0.AddSeconds(66), false));
     }
 
     [Fact]
     public void NoDifferenceWithALighterLoad_ProvesNothing()
     {
         LoadReading a = new(15, 3000, 80), b = new(15, 3000, 80);
-        Assert.Equal(StepAnswer.No, ModeMeasurement.Verdict(a, b, "a", "b").Answer);
+        Assert.Equal(StepAnswer.Skipped, ModeMeasurement.Verdict(a, b, "a", "b").Answer);
         Assert.Equal(StepAnswer.Skipped, ModeMeasurement.Verdict(a, b, "a", "b", loadShare: 0.5).Answer);
         Assert.Equal(StepAnswer.Yes, ModeMeasurement.Verdict(a, new(7, 1700, 60), "a", "b", loadShare: 0.5).Answer);
     }

@@ -18,6 +18,8 @@ public sealed class CoolingHold
     public bool User { get; private set; }
     /// <summary>The fans are held at max right now (by either).</summary>
     public bool Active => _cooling.Active;
+    /// <summary>Held by putting the curves at maximum (not by the firmware's Cooler Boost).</summary>
+    public bool ByCurves => _cooling.Active && !_cooling.ViaBoost;
     /// <summary>Max Cooling can work on this laptop (its fan curves are writable).</summary>
     public bool Available => _cooling.CanMaxFans;
 
@@ -28,6 +30,9 @@ public sealed class CoolingHold
 
     /// <summary>Re-asserts full speed while held (something else may have written the curves).</summary>
     public IReadOnlyList<SetResult> Enforce() => Active ? _cooling.Enforce() : Array.Empty<SetResult>();
+
+    /// <summary>Finishes a release that partly failed (see <see cref="FailsafeCooling.Settle"/>).</summary>
+    public void Settle() => _cooling.Settle();
 
     /// <summary>The user changed the fans while held (a profile, a Restore): release then re-applies what they chose.</summary>
     public void UserChangedFans() => _cooling.UserChangedFans();

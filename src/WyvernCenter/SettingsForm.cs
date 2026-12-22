@@ -4,7 +4,7 @@ using WyvernCenter.UI;
 namespace WyvernCenter;
 
 /// <summary>App settings that aren't about the laptop: UI scale, hotkeys, the in-game overlay, start with Windows.</summary>
-public sealed class SettingsForm : Form
+public sealed class SettingsForm : ScrollForm
 {
     private static readonly int[] Scales = { 70, 75, 80, 85, 90, 100, 110, 125 };
     private static readonly string[] Corners = { "Top left", "Top right", "Bottom left", "Bottom right" };
@@ -124,7 +124,7 @@ public sealed class SettingsForm : Form
 
         (_, lblUpdateVersion, _) = L.Header(Glyphs.Refresh, "Updates",
             "Wyvern Center asks GitHub for the newest release when it starts and once a day after that. Only its version number " +
-            "is sent. Nothing installs on its own: you click Update. The download comes from the project's GitHub releases and " +
+            "is sent. When a new version is out, a window offers it. Nothing installs on its own: you click Update. The download comes from the project's GitHub releases and " +
             "is used only if it matches the release's SHA-256 checksums; it then replaces the copy in Program Files and restarts.");
         lblUpdateVersion.Text = "v" + AppController.Version;
         chkUpdates = L.Add(new RCheckBox
@@ -145,52 +145,51 @@ public sealed class SettingsForm : Form
         lblUpdateStatus.UseMnemonic = false;
         L.Space(4);
 
-        // ---- This laptop: support level, the experimental opt-in, and a report for adding the model ----------------
+        // ---- This laptop: support level, the off switch, the checks, and a report for adding the model ----------------
         var (_, lblSupport, _) = L.Header(Glyphs.Shield, "This laptop", app.Support switch
         {
             ModelSupport.Supported => "Supported: this exact firmware has a checked profile.",
-            ModelSupport.Generic when app.Interface == FirmwareInterface.Wmi2 =>
-                "Newer MSI laptop (11th gen or later) without its own profile yet. Readings work. Experimental changes cover the MSI " +
-                "performance level, keyboard backlight, Max Cooling (Cooler Boost) and the battery charge limit, each checked against " +
-                "its current value first; fan curves need a profile. Run \"Verify my laptop\" and send the support report to get one.",
-            ModelSupport.SameBoard => "Known board, but this firmware version hasn't been checked yet. Its settings are very likely the same; changes need the experimental option below.",
-            ModelSupport.Generic => "No profile for this model yet. Readings work. Experimental changes cover performance mode, fan mode and keyboard backlight (checked against the current values first), not fan curves.",
-            _ => "No MSI firmware interface found: Wyvern Center can only show readings here.",
+            ModelSupport.SameBoard => "This model is known, but nobody has confirmed this firmware version yet. Everything works as on the known one, and " +
+                "each value is checked before it's changed.",
+            ModelSupport.Generic => "Nobody has confirmed this exact model yet. Wyvern still controls what the laptop has (performance level, fan curves, " +
+                "Max Cooling, keyboard light, charge limit) and checks each value before it's changed. Sending a report gets it confirmed.",
+            _ => "No MSI controls found: Wyvern Center can only show readings here.",
         });
         lblSupport.Text = app.Support switch
         {
             ModelSupport.Supported => "Supported",
-            ModelSupport.SameBoard => "Firmware not confirmed",
-            ModelSupport.Generic => "No profile yet",
+            ModelSupport.SameBoard or ModelSupport.Generic when !app.FirmwareWritable => "Readings only",
+            ModelSupport.SameBoard => "New firmware version",
+            ModelSupport.Generic => "Not confirmed yet",
             _ => "Not supported",
         };
         lblSupport.ForeColor = app.Support == ModelSupport.Supported ? Theme.ForeDim : Theme.Warn;
         L.Text($"{app.ModelName} · EC firmware {(app.FirmwareId == "" ? "unknown" : app.FirmwareId)}", Theme.ForeMain, 8.75f, 22).UseMnemonic = false;
-        if (app.Support is ModelSupport.SameBoard or ModelSupport.Generic)
+        if (app.Support != ModelSupport.None)
         {
-            var chkExperimental = L.Add(new RCheckBox
+            var on = app.WhyReadOnly is null;
+            var canSwitch = on || app.Settings.ChangesOff && app.IsAdmin && SecureStorage.Ready && app.FirmwareWritable;
+            var chkChanges = L.Add(new RCheckBox { Text = "Allow changes on this laptop", ForeColor = Theme.ForeMain, Checked = on, Enabled = canSwitch }, 28);
+            L.Tips.SetToolTip(chkChanges, TextWrap.Lines("Off: your laptop's original settings come back and Wyvern Center only shows readings. Wyvern restarts itself either way."));
+            if (!canSwitch) L.Text(app.WhyReadOnly ?? "", Theme.Warn, 8.75f, 50).UseMnemonic = false;
+            chkChanges.CheckedChanged += (_, _) =>
             {
-                Text = "Allow changes on this laptop (experimental)",
-                ForeColor = Theme.Warn,
-                Checked = app.Settings.ExperimentalFirmware == app.FirmwareId && app.FirmwareId != "",
-                Enabled = app.IsAdmin && SecureStorage.Ready && app.FirmwareId != "",
-            }, 28);
-            chkExperimental.CheckedChanged += (_, _) =>
-            {
-                if (chkExperimental.Checked && MessageBox.Show(this,
-                        "Wyvern Center will write to this laptop's firmware without a profile checked on this model. Original values are " +
-                        "saved first (Restore puts them back) and the thermal failsafe stays on, but a wrong value could make fans or " +
-                        "performance modes misbehave until restored.\n\nAllow changes on this laptop?",
-                        "Experimental support", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                if (syncing) return;
+                var allow = chkChanges.Checked;
+                if (!allow && MessageBox.Show(this, "Wyvern Center will put this laptop's original settings back, restart, and then only show readings.\n\nSwitch changes off?",
+                        "Allow changes", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes
+                    || app.SetChangesAllowed(allow) is { } problem && Failed(problem))
                 {
-                    chkExperimental.Checked = false;
-                    return;
+                    syncing = true;
+                    chkChanges.Checked = !allow;
+                    syncing = false;
                 }
-                if (!chkExperimental.Checked && app.CanRestore && !app.Ec.ReadOnlyMode)
-                    MessageBox.Show(this, "Wyvern Center will now put this laptop's original settings back, then stop making changes after the restart.",
-                        "Experimental support", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                app.SetExperimental(chkExperimental.Checked);
             };
+            bool Failed(string problem)
+            {
+                MessageBox.Show(this, problem, "Allow changes", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return problem.StartsWith("Couldn't", StringComparison.Ordinal); // saved but not restarted: the tick stays
+            }
         }
         if (app.MsiServiceSwitchShown)
         {
@@ -209,11 +208,17 @@ public sealed class SettingsForm : Form
                 (app.MsiServiceInstalled ? "" : "\n\nMSI Foundation Service isn't installed: install Dragon Center for this model first.")));
             chkMsi.CheckedChanged += (_, _) => { if (!syncing) app.SetUseMsiService(chkMsi.Checked); };
         }
-        var btnVerify = L.Add(new RButton { Text = "Verify my laptop…", BorderColor = Theme.Accent, Enabled = app.CanVerify }, 30);
-        L.Tips.SetToolTip(btnVerify, TextWrap.Lines(app.CanVerify
-            ? "A few minutes of guided checks: Wyvern shows what it reads, you press a few keys, and it tries each setting briefly (always putting it back). Your answers go into the support report."
+        var checks = L.Row(2, 30, i => new RButton { BorderColor = Theme.Accent });
+        checks[0].Text = "Calibrate…";
+        checks[0].Enabled = !app.Ec.ReadOnlyMode;
+        L.Tips.SetToolTip(checks[0], TextWrap.Lines("Tries each setting for a moment, puts it back, and shows what works on this laptop. No questions, a minute at most; the fans get loud for a few seconds."));
+        checks[0].Click += (_, _) => app.ShowCalibration();
+        checks[1].Text = "Check my laptop…";
+        checks[1].Enabled = app.CanVerify;
+        L.Tips.SetToolTip(checks[1], TextWrap.Lines(app.CanVerify
+            ? "Optional, a few minutes: the full check, with the performance level measured under load. It helps us support your model better; the results go into the support report."
             : "Needs Wyvern Center running as administrator on an MSI laptop."));
-        btnVerify.Click += (_, _) => app.ShowVerify();
+        checks[1].Click += (_, _) => app.ShowVerify();
         var btnReport = L.Add(new RButton { Text = "Send support report…", BorderColor = Theme.Accent }, 30);
         L.Tips.SetToolTip(btnReport, TextWrap.Lines($"Creates this laptop's support report (model, firmware version, firmware readings; no personal data) and shows every " +
             $"way to send it: your email app, any webmail, GitHub, or just the files. It goes to {WyvernCenter.Core.Verify.VerifyPlan.ReportEmail}. Nothing is sent by Wyvern itself."));
@@ -248,10 +253,12 @@ public sealed class SettingsForm : Form
         SyncUpdate();
         lblOverlayHotkey.Text = app.OverlayHotkeyText;
         if (app.OverlayHotkeyError is { } overlayError) ShowOverlayStatus(overlayError, Theme.Warn);
+        else if (overlayMessage is null && app.HotkeyNote(overlay: true) is { } overlayNote) ShowOverlayStatus(overlayNote.Text, overlayNote.Warn ? Theme.Warn : Theme.InUse);
         else ShowOverlayStatus(overlayMessage?.Text ?? "", overlayMessage?.Color ?? Theme.ForeDim);
         lblHotkey.Text = app.HotkeyText;
         if (app.HotkeyError is { } error) ShowProfileStatus(error, Theme.Warn);
         else if (profileMessage is { } m) ShowProfileStatus(m.Text, m.Color);
+        else if (app.HotkeyNote(overlay: false) is { } note) ShowProfileStatus(note.Text, note.Warn ? Theme.Warn : Theme.InUse);
         else if (app.Store.NextInCycle(null) is null) ShowProfileStatus("No profiles are in the hotkey cycle: tick \"In hotkey cycle\" in Edit profiles.", Theme.Warn);
         else ShowProfileStatus("Cycles: " + string.Join(" → ", app.Store.Profiles.Where(p => p.IsInCycle).Select(p => p.Name)), Theme.ForeDim);
     }
@@ -349,7 +356,8 @@ public sealed class SettingsForm : Form
         var overlay = captureOverlay;
         var error = app.SetHotkey(overlay, mods, (int)key);
         EndCapture();
-        if (error is null) SayTarget("Saved: " + (overlay ? app.OverlayHotkeyText : app.HotkeyText), Theme.ForeMain);
+        if (error is null && app.HotkeyNote(overlay) is { Warn: true } note) SayTarget(note.Text, Theme.Warn);
+        else if (error is null) SayTarget("Saved: " + (overlay ? app.OverlayHotkeyText : app.HotkeyText), Theme.ForeMain);
         else SayTarget(error, Theme.Warn);
         return true;
     }
@@ -369,6 +377,7 @@ public sealed class SettingsForm : Form
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if (capturing) EndCapture();
+        app.HotkeyNoteSeen();
         base.OnFormClosing(e);
     }
 
