@@ -19,6 +19,8 @@ namespace WyvernCenter;
 internal static class Demo
 {
     public static readonly bool On = Environment.GetEnvironmentVariable("WYVERN_DEMO") == "1";
+    /// <summary>Taking the website's pictures: the windows look as in a published build (no development-build notes).</summary>
+    public static readonly bool Site = On && Environment.GetEnvironmentVariable("WYVERN_SITE") == "shots";
     public static readonly string DataDir = Path.Combine(Path.GetTempPath(), "WyvernCenterDemo", "data");
 
     /// <summary>
@@ -71,6 +73,29 @@ internal static class Demo
         shot.Save(Path.Combine(dir, name + ".png"), ImageFormat.Png);
     }
 
+    [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out RECT value, int size);
+    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+
+    /// <summary>The whole window as Windows draws it (PrintWindow, full content: title bar included), cropped to the visible
+    /// frame (no invisible resize borders). No screen capture: the window may be invisible.</summary>
+    public static void SaveWindow(Form f, string dir, string name)
+    {
+        GetWindowRect(f.Handle, out var win);
+        if (DwmGetWindowAttribute(f.Handle, 9, out var frame, Marshal.SizeOf<RECT>()) != 0) frame = win;
+        using var whole = new Bitmap(win.Right - win.Left, win.Bottom - win.Top, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(whole))
+        {
+            var hdc = g.GetHdc();
+            try { PrintWindow(f.Handle, hdc, 2); } finally { g.ReleaseHdc(hdc); }
+        }
+        var crop = new Rectangle(frame.Left - win.Left, frame.Top - win.Top, frame.Right - frame.Left, frame.Bottom - frame.Top);
+        using var shot = whole.Clone(crop, PixelFormat.Format32bppArgb);
+        Directory.CreateDirectory(dir);
+        shot.Save(Path.Combine(dir, name + ".png"), ImageFormat.Png);
+    }
+
     /// <summary>One scripted step: when <paramref name="Ready"/> holds, <paramref name="Act"/> runs once.</summary>
     private sealed record Step(string Name, Func<bool> Ready, Action Act);
 
@@ -90,7 +115,45 @@ internal static class Demo
         void Title(string title, Action act, string? primary = null) =>
             Add(title, () => v!.DemoTitle == title && (primary is null || v.DemoPrimary == primary), act);
 
-        if (afterSetUp)
+        var site = Environment.GetEnvironmentVariable("WYVERN_SITE");
+        if (site == "prep")
+        {
+            // What the set-up run's last step leaves behind ("Turn on control" + learned fan speeds), without the wizard.
+            Add("prep", () => true, () =>
+            {
+                app.Settings.ExperimentalFirmware = app.FirmwareId;
+                app.Settings.FanLearning = new WyvernCenter.Core.Features.FanLearning
+                {
+                    Firmware = app.FirmwareId,
+                    Rpm = { [0xC1] = new Dictionary<int, int> { [40] = 2400, [70] = 3500, [100] = 4600, [130] = 5600, [150] = 6200 } },
+                };
+                app.Settings.LastUpdateCheck = DateTime.Now;
+                app.Settings.Save();
+            });
+        }
+        else if (site == "shots")
+        {
+            // The website's pictures: whole windows (title bar too), drawn by Windows itself, nothing on screen.
+            if (app.Store.ActiveId is null) app.Store.ActiveId = Presets.Balanced;
+            Add("main", () => true, () => ShowUnseen(main));
+            Add("main shot", () => Held(3), () => SaveWindow(main, dir, "wyvern-main"));
+            MonitorForm? monitor = null;
+            Add("monitor", () => true, () => { monitor = new MonitorForm(app); ShowUnseen(monitor); });
+            Add("monitor shot", () => Held(150), () => { SaveWindow(monitor!, dir, "wyvern-monitor"); monitor!.Close(); });
+            SettingsForm? settings = null;
+            Add("settings", () => true, () => { settings = new SettingsForm(app); ShowUnseen(settings); });
+            Add("settings shot", () => Held(2), () => { SaveWindow(settings!, dir, "wyvern-settings"); settings!.Close(); });
+            Add("profiles", () => true, () => { profiles = new ProfilesForm(app); ShowUnseen(profiles); });
+            Add("cpu shot", () => Held(3), () =>
+            {
+                SaveWindow(profiles!, dir, "wyvern-edit-profile-cpu");
+                var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+                typeof(ProfilesForm).GetField("gpuTab", flags)!.SetValue(profiles, true);
+                typeof(ProfilesForm).GetMethod("Sync", flags, Type.EmptyTypes)!.Invoke(profiles, null);
+            });
+            Add("gpu shot", () => Held(2), () => SaveWindow(profiles!, dir, "wyvern-edit-profile-gpu"));
+        }
+        else if (afterSetUp)
         {
             Add("main", () => true, () => ShowUnseen(main));
             Add("main shot", () => Held(2.5), () => Save(main, dir, "9-main-window-after-set-up"));
@@ -137,7 +200,7 @@ internal static class Demo
             Title("Cooler Boost button", () => v!.DemoAnswer(StepAnswer.Skipped));
             Title("Short tests", () => v!.DemoClickPrimary());
             Title("Keyboard light (test)", () => v!.DemoAnswer(StepAnswer.Skipped));
-            Title("MSI level (measured)", () => v!.DemoAnswer(StepAnswer.Skipped));
+            Title("MSI level (measured)", () => { Save(v!, dir, "5-msi-level"); v!.DemoAnswer(StepAnswer.Skipped); });
             Title("Cooler Boost (test)", () => v!.DemoClickPrimary(), "Change it");
             Add("boost changed", () => v!.DemoTitle == "Cooler Boost (test)" && v.DemoLive.StartsWith("Changed", StringComparison.Ordinal), () => v!.DemoAnswer(StepAnswer.Yes));
             Title("Battery charge limit (test)", () => v!.DemoAnswer(StepAnswer.Skipped));
@@ -179,7 +242,7 @@ internal static class Demo
             {
                 if (steps.Count == 0) { Finish(null); return; }
                 var step = steps.Peek();
-                if ((DateTime.Now - stepStarted).TotalSeconds > 90)
+                if ((DateTime.Now - stepStarted).TotalSeconds > (Site ? 200 : 90))
                 {
                     Finish($"stuck at '{step.Name}' after {(DateTime.Now - started).TotalSeconds:F0} s; wizard shows title '{v?.DemoTitle}', " +
                            $"live '{v?.DemoLive}', primary '{v?.DemoPrimary}'");
@@ -248,6 +311,11 @@ internal sealed class DemoWmi2 : IWmi2Transport
             {
                 case Wmi2Method.GetWmi: output[1] = 2; output[2] = 8; break;
                 case Wmi2Method.GetEc: output[1] = 0x81; Encoding.ASCII.GetBytes(Firmware).CopyTo(output, 2); break;
+                case Wmi2Method.GetData when input[0] == 0x68 && Demo.Site:
+                    // A CPU temperature that moves like a real one for the website's graphs.
+                    var t = _clock.Elapsed.TotalSeconds;
+                    output[1] = (byte)Math.Round(54 + 5 * Math.Sin(t / 11) + 2 * Math.Sin(t / 3.1) + _noise.Next(-1, 2));
+                    break;
                 case Wmi2Method.GetData: output[1] = _ram[input[0]]; break;
                 case Wmi2Method.SetData: _ram[input[0]] = input[1]; break;
                 case Wmi2Method.GetFan when input[0] == 0:

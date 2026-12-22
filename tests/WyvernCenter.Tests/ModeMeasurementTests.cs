@@ -87,9 +87,12 @@ public class ModeMeasurementTests
     [Theory]
     [InlineData(95, false)]
     [InlineData(70, true)]
-    public void TooHotOrFailsafe_StopsAtOnce(int temp, bool failsafe)
+    public void TooHotOrFailsafe_InTheTestLevel_StopsAtOnce(int temp, bool failsafe)
     {
+        // In the current level it cools down and tries a lighter load instead: TesterReports1222Tests.
         var m = new ModeMeasurement(T0);
+        Feed(m, 0, 40, 4000);
+        m.Switched(T0);
         Assert.Equal(MeasureEvent.Stopped, m.Sample(S(40, 4000, temp), T0.AddSeconds(3), failsafe));
         Assert.Equal(3, m.Phase);
         Assert.NotNull(m.StopReason);

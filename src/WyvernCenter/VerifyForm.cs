@@ -31,9 +31,12 @@ public sealed class VerifyForm : Form
     private string powerSource = "";
     private IReadOnlyDictionary<string, int>? firmwareBefore, firmwareDuring;
     private string levelNow = "your level", levelTest = "the other level";
-    private bool measured, viewing;
+    private bool measured, viewing, levelAccepted;
     // Fan tests (Max Cooling, Cooler Boost): the fan readings from just before the change, for the report.
     private string fansBefore = "";
+    // Readings step: how many readings in a row the CPU fan should be turning but read 0, and whether that was asked about.
+    private int fanStopped;
+    private bool fanQuestion;
 
     private static bool FanStep(VerifyStep s) => s.Setting is VerifyPlan.MaxCooling or "coolerBoost";
 
@@ -133,7 +136,10 @@ public sealed class VerifyForm : Form
         applyNote = "";
         measure = null;
         measured = false;
+        levelAccepted = false;
         fansBefore = "";
+        fanStopped = 0;
+        fanQuestion = false;
         lblLive.ForeColor = Theme.Accent;
         if (index >= steps.Count) { ShowDone(); return; }
         if (Current.Kind is StepKind.Change or StepKind.Measure && !consented) { ShowConsent(); return; }
@@ -199,7 +205,7 @@ public sealed class VerifyForm : Form
         var tally = $"{yes} confirmed, {no} not working, {results.Count - yes - no} skipped. " +
                     (notBack ? "Something was NOT put back: use Restore original settings in the main window." : "Everything is back as it was.");
         // "Ready" needs at least one setting actually confirmed by a test here, and nothing left changed.
-        var tested = results.Any(r => r.Answer == StepAnswer.Yes && steps.FirstOrDefault(s => s.Id == r.Id)?.Kind is StepKind.Change or StepKind.Measure);
+        var tested = VerifyPlan.ProvesControl(steps, results);
         turnOn = app.CanTurnOnControl && tested && !notBack;
         lblStep.Text = "Finished";
         lblLive.ForeColor = Theme.Accent;
@@ -340,7 +346,8 @@ public sealed class VerifyForm : Form
             });
             return;
         }
-        Record(step, answer, step.Kind == StepKind.Change ? "not changed" : seen.Count == 0 ? "no reading" : string.Join(" → ", seen));
+        var saw = seen.Count == 0 ? "no reading" : string.Join(" → ", seen);
+        Record(step, answer, step.Kind == StepKind.Change ? "not changed" : VerifyPlan.ReadingsNote(saw, fanQuestion, answer));
         Next();
     }
 
@@ -351,7 +358,7 @@ public sealed class VerifyForm : Form
         ShowDone();
     }
 
-    private void Record(VerifyStep step, StepAnswer answer, string notes) => results.Add(new VerifyResult(step.Id, step.Title, answer, notes));
+    private void Record(VerifyStep step, StepAnswer answer, string notes, bool accepted = false) => results.Add(new VerifyResult(step.Id, step.Title, answer, notes, accepted));
 
     // ---- Measure step ---------------------------------------------------------------------------
     // Full CPU load in the current level, then in the test level (ModeMeasurement decides when). Samples come from the
@@ -392,14 +399,37 @@ public sealed class VerifyForm : Form
                     if (IsDisposed) return;
                     applied = true;
                     applyNote = note;
+                    levelAccepted = ok;
                     btnSkip.Enabled = true;
                     if (m.Phase == 3) { app.VerifyRevert(step, (_, _) => { }); return; } // ended while switching
                     if (ok) m.Switched(DateTime.Now);
                     else FinishMeasure("couldn't switch the level: " + Trim(note));
                 });
                 break;
+            case MeasureEvent.CoolDown:
+                app.VerifyLoad(false);
+                lblLive.Text = m.Progress(now, s, levelNow);
+                break;
+            case MeasureEvent.Resume:
+                app.VerifyLoad(true, m.LoadShare);
+                lblLive.Text = m.Progress(now, null, levelNow);
+                break;
             case MeasureEvent.Finished:
                 FinishMeasure(null);
+                break;
+            case MeasureEvent.Stopped when !applied:
+                // Too hot before the switch: without any load, at least check that the level can be set.
+                app.VerifyLoad(false);
+                btnSkip.Enabled = false;
+                lblLive.Text = "Too hot to measure. Checking the level can be set…";
+                app.VerifyApply(Current, (ok, note) =>
+                {
+                    if (IsDisposed) return;
+                    applied = true;
+                    applyNote = note;
+                    levelAccepted = ok;
+                    FinishMeasure(m.StopReason);
+                });
                 break;
             case MeasureEvent.Stopped:
                 FinishMeasure(m.StopReason);
@@ -418,7 +448,7 @@ public sealed class VerifyForm : Form
         StopLoad();
         var step = Current;
         var (answer, summary) = stopped is null
-            ? ModeMeasurement.Verdict(m.Before, m.After, levelNow, levelTest)
+            ? ModeMeasurement.Verdict(m.Before, m.After, levelNow, levelTest, m.LoadShare)
             : (StepAnswer.Skipped, "stopped: " + stopped);
         SetButtons(primary: null);
         lblLive.Text = "Putting your level back…";
@@ -430,16 +460,18 @@ public sealed class VerifyForm : Form
             var diagnostics = new[]
             {
                 m.Trace(levelNow, levelTest),
+                m.LoadShare < 1 ? $"with {m.LoadShare * 100:F0} % of the CPU's threads (hotter at more)" : "",
                 powerSource,
                 m.Phase == 3 && applied ? $"firmware bytes changed by the switch: {FirmwareSnapshot.Diff(firmwareBefore, firmwareDuring)}" : "",
             };
-            Record(step, answer, string.Join("; ", new[] { summary }.Concat(diagnostics).Concat(new[] { applyNote, revertNote }).Where(n => n != "")));
+            Record(step, answer, string.Join("; ", new[] { summary }.Concat(diagnostics).Concat(new[] { applyNote, revertNote }).Where(n => n != "")), levelAccepted);
             measured = true;
             lblLive.ForeColor = answer == StepAnswer.Yes ? Theme.Accent : Theme.Warn;
             lblLive.Text = answer switch
             {
                 StepAnswer.Yes => "Works: the level changed the CPU's power.",
                 StepAnswer.No => "No clear difference between the levels.",
+                _ when levelAccepted => "The level can be set, but its effect wasn't measured.",
                 _ => "Couldn't measure it" + (stopped is null ? "." : $": {stopped}."),
             };
             lblQuestion.Text = (m.Before is null ? "" : $"{levelNow}: {ModeMeasurement.Show(m.Before)}\n") +
@@ -467,11 +499,18 @@ public sealed class VerifyForm : Form
         if (step.Kind == StepKind.Change && !applied) return;
         polling = true;
         if (step.Setting is null || FanStep(step))
-            app.VerifySensors(text =>
+            app.VerifySensors((text, stopped) =>
             {
                 polling = false;
                 if (IsDisposed || page != Page.Step || Current != step) return;
                 Seen(text.Replace("\n", " / "));
+                fanStopped = stopped ? fanStopped + 1 : 0;
+                if (step.Kind == StepKind.Readings && !fanQuestion && fanStopped >= VerifyPlan.FanStoppedReadings)
+                {
+                    fanQuestion = true;
+                    lblBody.Text = step.Instruction + " " + VerifyPlan.FanStoppedAdvice;
+                    lblQuestion.Text = VerifyPlan.FanStoppedQuestion;
+                }
                 lblLive.Text = step.Kind == StepKind.Readings ? text : "Changed. " + text.Replace("\n", " · ");
             });
         else

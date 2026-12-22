@@ -132,7 +132,7 @@ public sealed class SettingsForm : Form
             Text = "Check for updates automatically",
             ForeColor = Theme.ForeMain,
             Checked = app.Settings.CheckForUpdates,
-            Enabled = app.CanUpdate,
+            Enabled = CanUpdate,
         }, 28);
         chkUpdates.CheckedChanged += (_, _) => { if (!syncing) app.SetCheckForUpdates(chkUpdates.Checked); };
         btnUpdate = L.Add(new RButton { BorderColor = Theme.Accent }, 30);
@@ -260,10 +260,10 @@ public sealed class SettingsForm : Form
     {
         var update = app.UpdateAvailable;
         btnUpdate.Text = update is not null ? $"Update to {update.Version.ToString(3)} and restart" : "Check now";
-        btnUpdate.Enabled = app.CanUpdate && !app.UpdateBusy;
+        btnUpdate.Enabled = CanUpdate && !app.UpdateBusy;
         lblUpdateVersion.ForeColor = update is not null ? Theme.InUse : Theme.ForeDim;
         string text;
-        if (!app.CanUpdate)
+        if (!CanUpdate)
             text = !app.IsAdmin || !SecureStorage.Ready ? "Updates need Wyvern Center running as administrator."
                 : "Development build: updates only work in a published build (publish.ps1).";
         else if (app.UpdateStatus != "")
@@ -275,6 +275,13 @@ public sealed class SettingsForm : Form
         lblUpdateStatus.Text = text;
         lblUpdateStatus.ForeColor = app.UpdateStatusIsError ? Theme.Warn : update is not null ? Theme.ForeMain : Theme.ForeDim;
     }
+
+    /// <summary>Updates possible here (the demo's website pictures show them as a published build does).</summary>
+    private bool CanUpdate =>
+#if DEBUG
+        Demo.Site ||
+#endif
+        app.CanUpdate;
 
     private RButton CaptureButton => captureOverlay ? btnOverlayHotkey : btnHotkey;
 

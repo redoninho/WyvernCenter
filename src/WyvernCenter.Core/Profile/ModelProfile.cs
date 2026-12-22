@@ -45,13 +45,23 @@ public sealed record SettingDef(
     int ExpectMask = 0,
     IReadOnlyList<int>? ExpectValues = null,
     Wmi2Block? Block = null,
-    bool Testable = false)
+    bool Testable = false,
+    int SetBits = 0,
+    IReadOnlyList<int>? ExpectBytes = null)
 {
     /// <summary>
     /// Whether a current raw byte looks like this setting (no expectation = anything). The generic profile uses it to
     /// refuse writing a model whose register at this index is something else.
     /// </summary>
-    public bool LooksRight(int raw) => ExpectValues is not { Count: > 0 } || ExpectValues.Contains(raw & ExpectMask);
+    /// <remarks><see cref="ExpectBytes"/>: whole bytes that are also right.</remarks>
+    public bool LooksRight(int raw) => ExpectValues is not { Count: > 0 } || ExpectValues.Contains(raw & ExpectMask)
+        || (ExpectBytes?.Contains(raw) ?? false);
+
+    /// <summary>
+    /// The byte to write for a value: the other bits as found, plus <see cref="SetBits"/> (flags outside the mask that
+    /// go on with every new value, e.g. the charge limit's bit 7).
+    /// </summary>
+    public int Compose(int old, int value) => (old & ~Mask) | ((value << Shift) & Mask) | SetBits;
 
     public int Shift => Mask == 0 ? 0 : System.Numerics.BitOperations.TrailingZeroCount(Mask);
 

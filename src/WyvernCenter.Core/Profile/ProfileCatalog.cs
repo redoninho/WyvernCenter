@@ -91,7 +91,9 @@ public static class ProfileCatalog
                 e.TryGetProperty("expect", out var ex) ? Num(ex.GetProperty("mask")) : 0,
                 e.TryGetProperty("expect", out var ex2) ? ex2.GetProperty("values").EnumerateArray().Select(Num).ToList() : null,
                 block,
-                e.TryGetProperty("testable", out var te) && te.GetBoolean());
+                e.TryGetProperty("testable", out var te) && te.GetBoolean(),
+                e.TryGetProperty("setBits", out var sb) ? Num(sb) : 0,
+                e.TryGetProperty("expect", out var ex3) && ex3.TryGetProperty("bytes", out var by) ? by.EnumerateArray().Select(Num).ToList() : null);
         }
 
         var c = root.GetProperty("curve");

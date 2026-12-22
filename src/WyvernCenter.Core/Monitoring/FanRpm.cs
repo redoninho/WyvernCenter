@@ -12,4 +12,17 @@ public static class FanRpm
         var raw = h * 256 + l;
         return raw > 0 ? 480000 / raw : 0;
     }
+
+    /// <summary>From this curve value on a fan should be turning on every laptop seen.</summary>
+    private const int ShouldTurn = 30;
+
+    /// <summary>
+    /// The RPM in words. A fan the firmware tells to run (<paramref name="duty"/>, the live curve value) that reads 0 is
+    /// either not turning or not reported by this laptop: the value says so, since 0 alone looks like a fan that is off.
+    /// </summary>
+    public static string Describe(int? rpm, int? duty) =>
+        rpm is not int r ? "–" : ShouldBeTurning(rpm, duty) ? $"0 RPM (set to {duty})" : $"{r} RPM";
+
+    /// <summary>The firmware tells this fan to run, but it reads 0 RPM.</summary>
+    public static bool ShouldBeTurning(int? rpm, int? duty) => rpm == 0 && duty >= ShouldTurn;
 }

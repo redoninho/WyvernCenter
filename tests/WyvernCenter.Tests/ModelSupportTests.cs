@@ -150,7 +150,8 @@ public class ModelSupportTests : IDisposable
     public void Restore_PutsBackAnOriginalOutsideTheWritableValues()
     {
         var (ec, scm) = Generic(fanMode: 0x4D, shift: 0xC0); // MSI's "basic" fan mode and "sport" shift: originals only
-        Assert.True(ec.Set("fanMode", 0x0D).Ok);
+        Assert.True(ec.Set("fanMode", ec.Profile!.Settings["fanMode"].Values!["auto"]).Ok);
+        Assert.Equal(0x0D, scm[ScmClass.System, 9]);
         Assert.True(ec.Set("shiftMode", 0xC1).Ok);
         Assert.All(ec.RestoreSnapshot(), r => Assert.True(r.Ok, r.Setting + ": " + r.Message));
         Assert.Equal(0x4D, scm[ScmClass.System, 9]);

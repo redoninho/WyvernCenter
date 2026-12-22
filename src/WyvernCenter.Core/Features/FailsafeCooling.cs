@@ -103,6 +103,7 @@ public sealed class FailsafeCooling
             return new FailsafeRelease(results, false);
         }
         var complete = _fanModeBefore is not null && _cpuBefore is not null && _gpuBefore is not null;
+        var modeBack = true;
         if (complete && !UserFanChanged)
         {
             if (curves)
@@ -110,9 +111,12 @@ public sealed class FailsafeCooling
                 results.AddRange(RestoreCurve("cpu", _cpuBefore));
                 results.AddRange(RestoreCurve("gpu", _gpuBefore));
             }
-            results.Add(_ec.Set("fanMode", _fanModeBefore!.Value)); // curve first, then the mode that uses it
+            var mode = _ec.Set("fanMode", _fanModeBefore!.Value); // curve first, then the mode that uses it
+            results.Add(mode);
+            // A mode Wyvern doesn't offer (MSI's "basic", say) can't be set here: the caller restores the original.
+            modeBack = mode.Ok;
         }
-        var pending = UserFanChanged || !complete;
+        var pending = UserFanChanged || !complete || !modeBack;
         Active = UserFanChanged = false;
         _fanModeBefore = null;
         _cpuBefore = _gpuBefore = null;

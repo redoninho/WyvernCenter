@@ -31,15 +31,22 @@
       "expect": {
         "mask": "0xFF",
         "values": [
+          "0x80",
+          "0x81",
+          "0x82",
+          "0x83",
+          "0x84",
+          "0x85",
           "0xC0",
           "0xC1",
           "0xC2",
           "0xC3",
-          "0xC4"
+          "0xC4",
+          "0xC5"
         ]
       },
       "verified": true,
-      "note": "EC 0xD2 (WMI1: 0xF2). Same codes as WMI1 laptops (MSI Center's WMI2 code and msi-ec G2 layouts). Written only if the current byte is 0xC0-0xC4.",
+      "note": "EC 0xD2 (WMI1: 0xF2). Same codes as WMI1 laptops (MSI Center's WMI2 code and msi-ec G2 layouts). Written only if the current byte is 0x80-0x84 (no level active yet: MSI's code keeps bit 7 and clears bit 6) or 0xC0-0xC4.",
       "testable": true
     },
     "fanMode": {
@@ -67,13 +74,13 @@
       "min": 0,
       "max": 3,
       "expect": {
-        "mask": "0xFC",
+        "mask": "0x1C",
         "values": [
-          "0x80"
+          "0x00"
         ]
       },
       "verified": true,
-      "note": "EC 0xD3 low 2 bits (WMI1: 0xF3). Not present on every WMI2 model: written only if the current byte is 0x80-0x83.",
+      "note": "EC 0xD3 low 2 bits (WMI1: 0xF3). Not present on every WMI2 model: written only if bits 2-4 are clear. The high bits are kept: 0x8x on most, 0x0x on some, 0xCx / 0xEx on Cyborg, Venture and Modern models.",
       "testable": true
     },
     "coolerBoost": {

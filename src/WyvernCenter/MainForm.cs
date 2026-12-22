@@ -358,7 +358,7 @@ public sealed class MainForm : Form
         {
             var level = i;
             yield return new("keyboard", $"backlight: {BacklightNames[i].ToLowerInvariant()}", null,
-                () => app.SetSetting("kbdBacklight", level, "Backlight"), app.Ec.IsAvailable("kbdBacklight"));
+                () => app.SetSetting("kbdBacklight", level, "Backlight"), app.KeyboardLightFits && app.Ec.IsAvailable("kbdBacklight"));
         }
         foreach (var pct in ChargePresets)
             yield return new("battery", $"charge limit: {pct}%", null, () => app.SetSetting("chargeLimit", pct, "Charge limit"), app.Ec.IsAvailable("chargeLimit"));
@@ -544,7 +544,7 @@ public sealed class MainForm : Form
         for (var i = 0; i < backlightButtons.Count; i++)
         {
             backlightButtons[i].Activated = level == i;
-            backlightButtons[i].Enabled = ec.IsAvailable("kbdBacklight");
+            backlightButtons[i].Enabled = app.KeyboardLightFits && ec.IsAvailable("kbdBacklight");
         }
         lblMsiApps.Text = MsiServices.Summary(app.MsiApps).ToLowerInvariant() + " ?";
         lblMsiApps.ForeColor = app.MsiApps.Any(MsiServices.Interferes) ? Theme.Warn : Theme.ForeDim;

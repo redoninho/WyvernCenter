@@ -33,9 +33,9 @@ public class UniversalFanCurveTests : IDisposable
             Assert.True(FanCurveRules.Writable(p), p.Name);
             var fan = p.Settings["fanMode"];
             Assert.True(fan.Verified && !fan.ReadOnly, p.Name);
-            Assert.Equal(p.Interface == FirmwareInterface.Wmi2 ? 0x4D : 0x8D, fan.Values!["advanced"]);
+            Assert.Equal(p.Interface == FirmwareInterface.Wmi2 ? 0x40 : 0x80, (fan.Values!["advanced"] << fan.Shift) & 0xF0); // the mode bits
             if (p.Generic || p.Interface == FirmwareInterface.Wmi2)
-                Assert.Equal(new[] { 0x0D }, fan.ExpectValues);                   // still only written over auto-like bytes
+                Assert.Equal(p.Interface == FirmwareInterface.Wmi2 ? new[] { 0x0D } : new[] { 0x08, 0x0A, 0x0B, 0x0C, 0x0D }, fan.ExpectValues);                   // still only written over auto-like bytes
             foreach (var side in new[] { "cpu", "gpu" })
             {
                 Assert.True(FanCurveRules.HasTopPoint(p, side), p.Name + " " + side);

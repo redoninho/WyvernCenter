@@ -182,7 +182,7 @@ public class Wmi2ControlTests : IDisposable
     {
         _fw.Ram[0xD2] = 0x00;   // not a shift-mode byte on this laptop
         _fw.Ram[0xD7] = 0x00;   // no charge-limit flag
-        _fw.Ram[0xD3] = 0x00;   // no single-colour keyboard light
+        _fw.Ram[0xD3] = 0x44;   // not a keyboard-light level
         var ec = Controller(ProfileCatalog.GenericFor(FirmwareInterface.Wmi2));
         Assert.Equal(SetOutcome.Rejected, ec.Set("shiftMode", 0xC2).Outcome);
         Assert.Equal(SetOutcome.Rejected, ec.Set("chargeLimit", 80).Outcome);

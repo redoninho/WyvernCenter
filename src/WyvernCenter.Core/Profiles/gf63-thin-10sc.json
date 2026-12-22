@@ -380,11 +380,18 @@
       "min": 50,
       "max": 100,
       "verified": true,
-      "note": "EC 0xEF through MSI's Dragon Center service (only when switched on in Settings): bit 7 kept + percent. Observed 0xD0 (80) -> 0xE4 (100) -> 0xD0 (80) -> 0xBC (60).",
+      "note": "EC 0xEF through MSI's Dragon Center service (only when switched on in Settings): bit 7 kept + percent. Observed 0xD0 (80) -> 0xE4 (100) -> 0xD0 (80) -> 0xBC (60). Also accepted without bit 7: 0x00 (never set) or a plain 60/80/100, as many WMI1 laptops hold; a new limit is written with bit 7, as msi-ec does.",
+      "setBits": "0x80",
       "expect": {
         "mask": "0x80",
         "values": [
           "0x80"
+        ],
+        "bytes": [
+          "0x00",
+          "0x3C",
+          "0x50",
+          "0x64"
         ]
       }
     }

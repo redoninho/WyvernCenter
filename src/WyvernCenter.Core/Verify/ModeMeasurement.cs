@@ -5,7 +5,7 @@ namespace WyvernCenter.Core.Verify;
 /// <summary>One phase's averages under load (null where the sensor gave nothing usable).</summary>
 public sealed record LoadReading(double? Watts, double? Mhz, int? MaxTempC);
 
-public enum MeasureEvent { None, SwitchNow, Finished, Stopped }
+public enum MeasureEvent { None, SwitchNow, CoolDown, Resume, Finished, Stopped }
 
 /// <summary>
 /// The measured MSI-level step. A level only changes the firmware's power limits, so at idle nothing visible
@@ -15,6 +15,9 @@ public enum MeasureEvent { None, SwitchNow, Finished, Stopped }
 /// last <see cref="MeasureSeconds"/>. Power is also kept every 5 s for the report (<see cref="Trace"/>). Fed with
 /// monitor samples on one thread: the caller switches the level on <see cref="MeasureEvent.SwitchNow"/>, takes a
 /// firmware snapshot when <see cref="SnapshotDue"/>, and stops the load on Finished/Stopped. It ends exactly once.
+/// Many MSI laptops reach <see cref="StopAtC"/> within seconds of full load. In phase 1 that is a
+/// <see cref="MeasureEvent.CoolDown"/> (the caller stops the load at once); once cool, <see cref="MeasureEvent.Resume"/>
+/// starts phase 1 over with half the load (<see cref="LoadShare"/>), then a quarter. Both levels always get the same load.
 /// </summary>
 public sealed class ModeMeasurement
 {
@@ -30,11 +33,19 @@ public sealed class ModeMeasurement
     /// </summary>
     public const int DeadlineSeconds = CurrentPhaseSeconds + TestPhaseSeconds + 40;
 
+    /// <summary>The longest wait for the CPU to cool down before a lighter try.</summary>
+    public const int CoolDownSeconds = 60;
+    private const double LightestShare = 0.25;
+
     private readonly List<MonitorSample> _steady = new();
     /// <summary>Per phase: CPU watts seen in each 5 s bucket.</summary>
     private readonly List<List<double>>[] _trace = { new(), new() };
     private DateTime _phaseStart;
     private bool _waitingForSwitch, _snapshotTaken;
+    private DateTime? _coolingSince;
+
+    /// <summary>The share of the CPU's threads to load (1 = all).</summary>
+    public double LoadShare { get; private set; } = 1;
 
     private int PhaseLength => Phase == 1 ? CurrentPhaseSeconds : TestPhaseSeconds;
 
@@ -49,9 +60,29 @@ public sealed class ModeMeasurement
     public MeasureEvent Sample(MonitorSample s, DateTime now, bool failsafe)
     {
         if (Phase == 3 || _waitingForSwitch) return MeasureEvent.None;
+        if (_coolingSince is { } since)
+        {
+            if (!failsafe && s.CpuTemp is > 0 and < Features.ThermalFailsafe.ReleaseBelow)
+            {
+                _coolingSince = null;
+                _phaseStart = now;
+                return MeasureEvent.Resume;
+            }
+            if ((now - since).TotalSeconds < CoolDownSeconds) return MeasureEvent.None;
+            Stop("the CPU didn't cool down");
+            return MeasureEvent.Stopped;
+        }
         if (failsafe || s.CpuTemp is >= StopAtC and < 120)
         {
-            Stop(failsafe ? "the thermal failsafe engaged" : $"the CPU reached {s.CpuTemp} °C");
+            if (Phase == 1 && LoadShare > LightestShare)
+            {
+                LoadShare /= 2;
+                _coolingSince = now;
+                _steady.Clear();
+                _trace[0].Clear();
+                return MeasureEvent.CoolDown;
+            }
+            Stop((failsafe ? "the thermal failsafe engaged" : $"the CPU reached {s.CpuTemp} °C") + (LoadShare <= LightestShare ? " even with the lightest load" : ""));
             return MeasureEvent.Stopped;
         }
         var elapsed = (now - _phaseStart).TotalSeconds;
@@ -115,6 +146,8 @@ public sealed class ModeMeasurement
 
     public string Progress(DateTime now, MonitorSample? last, string levelName)
     {
+        if (_coolingSince is not null)
+            return "Too hot at this load. Cooling down, then a lighter try" + (last?.CpuTemp is int c and > 0 ? $" · {c} °C" : "");
         var elapsed = Math.Min(PhaseLength, (now - _phaseStart).TotalSeconds);
         var parts = new List<string> { $"{levelName}: {(elapsed < PhaseLength - MeasureSeconds ? "warming up" : "measuring")} {elapsed:F0} / {PhaseLength} s" };
         if (last?.CpuW is double w) parts.Add($"{w:F0} W");
@@ -136,9 +169,10 @@ public sealed class ModeMeasurement
 
     /// <summary>
     /// Yes when CPU power (15 %) or clock (10 %) clearly differs between the two levels, No when they were measured
-    /// and didn't, Skipped when there weren't enough readings to say.
+    /// and didn't, Skipped when there weren't enough readings to say, or when a lighter load (<paramref name="loadShare"/>
+    /// below 1) showed no difference: it may simply not have reached either level's limits.
     /// </summary>
-    public static (StepAnswer Answer, string Summary) Verdict(LoadReading? before, LoadReading? after, string fromName, string toName)
+    public static (StepAnswer Answer, string Summary) Verdict(LoadReading? before, LoadReading? after, string fromName, string toName, double loadShare = 1)
     {
         if (before is null || after is null) return (StepAnswer.Skipped, "couldn't measure");
         var summary = $"{fromName} {Show(before)} → {toName} {Show(after)}";
@@ -147,6 +181,7 @@ public sealed class ModeMeasurement
         if (!Both(before.Watts, after.Watts) && !Both(before.Mhz, after.Mhz)) return (StepAnswer.Skipped, "not enough readings: " + summary);
         return Differs(before.Watts, after.Watts, 0.15) || Differs(before.Mhz, after.Mhz, 0.10)
             ? (StepAnswer.Yes, "clear difference: " + summary)
+            : loadShare < 1 ? (StepAnswer.Skipped, "no clear difference, but only a lighter load was possible: " + summary)
             : (StepAnswer.No, "no clear difference: " + summary);
     }
 

@@ -32,6 +32,11 @@
       "expect": {
         "mask": "0xFF",
         "values": [
+          "0x80",
+          "0x81",
+          "0x82",
+          "0x83",
+          "0x84",
           "0xC0",
           "0xC1",
           "0xC2",
@@ -67,9 +72,9 @@
       "min": 0,
       "max": 3,
       "expect": {
-        "mask": "0xFC",
+        "mask": "0x1C",
         "values": [
-          "0x80"
+          "0x00"
         ]
       },
       "verified": true,

@@ -73,6 +73,21 @@ public sealed class EcController
     public bool IsReadable(string name) =>
         _profile is not null && _profile.Settings.TryGetValue(name, out var s) && _access.IsAvailable(s);
 
+    /// <summary>
+    /// False when the setting's current byte clearly isn't this setting on this laptop (e.g. an RGB keyboard, whose light
+    /// isn't at the keyboard-light byte): then it is neither shown nor tested. True when it can't be read. Reads hardware.
+    /// </summary>
+    public bool Fits(string name)
+    {
+        if (!IsReadable(name)) return true;
+        var s = Def(name);
+        try
+        {
+            lock (LockFor(s)) return s.LooksRight(_access.ReadRaw(s));
+        }
+        catch { return true; } // unreadable right now: reported where the value itself is read
+    }
+
     public int Get(string name)
     {
         var s = Def(name);
@@ -144,7 +159,8 @@ public sealed class EcController
 
     /// <param name="restoring">Putting a snapshot original back: it may be a value outside the writable set (e.g.
     /// a mode Wyvern Center doesn't offer), and the layout check doesn't apply to going back.</param>
-    private SetResult SetCore(string name, int value, bool restoring, bool test = false)
+    /// <param name="original">The whole original byte, when restoring a setting with flag bits (<see cref="SettingDef.SetBits"/>).</param>
+    private SetResult SetCore(string name, int value, bool restoring, bool test = false, int? original = null)
     {
         if (test)
         {
@@ -172,12 +188,13 @@ public sealed class EcController
                 old = _access.ReadRaw(s);
                 if (!restoring && !s.LooksRight(old.Value))
                     return Done(name, SetOutcome.Rejected, $"{Hex(old.Value)} doesn't match the expected layout for this model; not written");
-                var wanted = (old.Value & ~s.Mask) | ((value << s.Shift) & s.Mask);
+                var owned = s.Mask | s.SetBits;
+                var wanted = original is int raw ? (old.Value & ~owned) | (raw & owned) : s.Compose(old.Value, value);
                 if (wanted == old.Value) return Done(name, SetOutcome.Ok, $"{Hex(old.Value)} unchanged");
 
                 _access.WriteRaw(s, wanted);
                 var back = _access.ReadRaw(s);
-                if ((back & s.Mask) != (wanted & s.Mask))
+                if ((back & owned) != (wanted & owned))
                 {
                     TryRestore(s, old.Value);
                     MarkFailed(name);
@@ -221,7 +238,7 @@ public sealed class EcController
             // something else). So an original or current byte outside it was never Wyvern's to put back: leave it.
             if (s.Name.Contains("CurveSpeed") && s.Min is int lo && s.Max is int hi
                 && (original < lo || original > hi || TryGet(name) is not int now || now < lo || now > hi)) continue;
-            results.Add(SetCore(name, original, restoring: true));
+            results.Add(SetCore(name, original, restoring: true, original: s.SetBits != 0 ? raw : null));
         }
         _log.Append($"restore snapshot: {results.Count(r => r.Ok)}/{results.Count} ok");
         return results;

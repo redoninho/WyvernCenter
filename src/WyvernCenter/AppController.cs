@@ -21,7 +21,7 @@ public readonly record struct Sensors(int? CpuTemp, int? CpuFan, int? GpuTemp, i
 /// </summary>
 public sealed class AppController : ApplicationContext
 {
-    public const string Version = "0.6.0";
+    public const string Version = "0.6.1";
 
     public AppSettings Settings { get; }
     public EcController Ec { get; }
@@ -103,6 +103,7 @@ public sealed class AppController : ApplicationContext
 #if DEBUG
         demo = Demo.On; // a simulated laptop (see Demo.cs): never compiled into a release
         if (demo) IsAdmin = true;
+        if (demo) systemModel = "MSI laptop"; // the simulated laptop isn't this PC's model
 #endif
         log = new WriteLog(Path.Combine(AppSettings.Dir, "log.txt"));
         cpu = new WindowsCpuPower(Path.Combine(AppSettings.Dir, "cpu-originals.json"));
@@ -637,6 +638,10 @@ public sealed class AppController : ApplicationContext
     /// <param name="includeBridge">Also read settings behind MSI's service even if that starts it (start-up, switch on).</param>
     public void RefreshCache(bool includeBridge = false) => hw.Enqueue(() => { RefreshCacheNow(includeBridge); Notify(); });
 
+    /// <summary>The keyboard-light byte really is a light level on this laptop (see <see cref="EcController.Fits"/>).</summary>
+    public bool KeyboardLightFits { get => keyboardLightFits; private set => keyboardLightFits = value; }
+    private volatile bool keyboardLightFits = true;
+
     private void RefreshCacheNow(bool includeBridge = false)
     {
         foreach (var n in CachedSettings)
@@ -646,6 +651,9 @@ public sealed class AppController : ApplicationContext
                 && !(includeBridge || Ec.BridgeReady) && cache.ContainsKey(n)) continue;
             cache[n] = Ec.TryGet(n);
         }
+        // An RGB keyboard: the byte holds something else, so no level is shown and no buttons or test steps offered.
+        KeyboardLightFits = Ec.Fits("kbdBacklight");
+        if (!KeyboardLightFits) cache["kbdBacklight"] = null;
         MsiApps = MsiServices.Installed(serviceControl, MsiServices.Known);
         CanRestore = Ec.CanRestore;
     }
@@ -1373,7 +1381,7 @@ public sealed class AppController : ApplicationContext
     /// <summary>The wizard can run: admin rights, a safe data folder and an MSI firmware interface.</summary>
     public bool CanVerify => IsAdmin && SecureStorage.Ready && Ec.Profile is not null;
 
-    public IReadOnlyList<VerifyStep> VerifySteps() => VerifyPlan.For(Ec, MaxCoolingAvailable);
+    public IReadOnlyList<VerifyStep> VerifySteps() => VerifyPlan.For(Ec, MaxCoolingAvailable, s => s != "kbdBacklight" || KeyboardLightFits);
 
     /// <summary>Starts the test session (WMI v2 writes allowed only inside it). <paramref name="done"/> on the UI thread.</summary>
     public void VerifyBegin(Action<bool> done) => hw.Enqueue(() =>
@@ -1385,12 +1393,22 @@ public sealed class AppController : ApplicationContext
     });
 
     /// <summary>Live temperatures and fans for the readings step.</summary>
-    public void VerifySensors(Action<string> done) => hw.Enqueue(() =>
+    public void VerifySensors(Action<string> done) => VerifySensors((text, _) => done(text));
+
+    /// <summary>The same, and whether a fan that should be turning reads 0 RPM.</summary>
+    public void VerifySensors(Action<string, bool> done) => hw.Enqueue(() =>
     {
+        var stopped = false;
         string Temp(string n) => Ec.TryGet(n) is int t and > 0 ? $"{t} °C" : "–";
-        string Rpm(string side) => FanRpm.FromTach(Ec.TryGet($"{side}FanTachLo"), Ec.TryGet($"{side}FanTachHi")) is int r ? $"{r} RPM" : "–";
+        string Rpm(string side)
+        {
+            int? rpm = FanRpm.FromTach(Ec.TryGet($"{side}FanTachLo"), Ec.TryGet($"{side}FanTachHi")), duty = Ec.TryGet($"{side}Fan");
+            // The CPU fan only: many of these laptops have a single fan, so a GPU fan at 0 may simply not exist.
+            stopped |= side == "cpu" && FanRpm.ShouldBeTurning(rpm, duty);
+            return FanRpm.Describe(rpm, duty);
+        }
         var text = $"CPU {Temp("cpuTemp")} · fan {Rpm("cpu")}\nGPU {Temp("gpuTemp")} · fan {Rpm("gpu")}";
-        Post(() => done(text));
+        Post(() => done(text, stopped));
     });
 
     /// <summary>Reads a watched setting; <paramref name="done"/> gets "what it is now" and how often it changed.</summary>
@@ -1469,7 +1487,8 @@ public sealed class AppController : ApplicationContext
     private CpuLoad? verifyLoad;
     private System.Threading.Timer? verifyLoadDeadline;
 
-    public void VerifyLoad(bool on)
+    /// <param name="share">The share of the CPU's threads to load (1 = all).</param>
+    public void VerifyLoad(bool on, double share = 1)
     {
         lock (verifyLoadLock)
         {
@@ -1478,7 +1497,7 @@ public sealed class AppController : ApplicationContext
             verifyLoad?.Stop();
             verifyLoad = null;
             if (!on) return;
-            verifyLoad = new CpuLoad(Environment.ProcessorCount);
+            verifyLoad = new CpuLoad((int)(Environment.ProcessorCount * share));
             verifyLoad.Start();
             verifyLoadDeadline = new System.Threading.Timer(_ => VerifyLoad(false), null, ModeMeasurement.DeadlineSeconds * 1000, Timeout.Infinite);
         }
@@ -1730,6 +1749,14 @@ public sealed class AppController : ApplicationContext
 
     private bool? lastOnAc;
 
+    private static string? BoardName()
+    {
+        using var s = new System.Management.ManagementObjectSearcher("SELECT Product FROM Win32_BaseBoard");
+        foreach (var o in s.Get())
+            using (o) return o["Product"] as string;
+        return null;
+    }
+
     private static string? SystemModel()
     {
         try
@@ -1738,8 +1765,7 @@ public sealed class AppController : ApplicationContext
             foreach (var o in s.Get())
                 using (o)
                 {
-                    var model = (o["Model"] as string)?.Trim();
-                    return string.IsNullOrEmpty(model) ? null : model;
+                    return LaptopName.Of(o["Model"] as string, BoardName());
                 }
         }
         catch
@@ -1850,7 +1876,7 @@ public sealed class AppController : ApplicationContext
             catch { return (n, "not installed"); }
         }).ToList();
         var model = Wmi("Win32_ComputerSystem", "Model");
-        var name = string.Concat($"{model} {DateTime.Now:yyyy-MM-dd HHmm}".Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
+        var name = string.Concat($"{LaptopName.Of(model, Wmi("Win32_BaseBoard", "Product")) ?? "MSI laptop"} {DateTime.Now:yyyy-MM-dd HHmm}".Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
         // Written inside the admin-only data folder, never to a user-writable place like the Desktop: this process is
         // elevated, and a non-admin could swap such a folder for a link into a protected one. The user gets read access
         // to just this report folder so they can attach the files.

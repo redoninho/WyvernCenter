@@ -27,10 +27,15 @@
         "turbo": "0xC4"
       },
       "verified": true,
-      "note": "MSI_System[7]. Values as on every MSI model in MSI's own software and the Linux msi-ec project. Written only if the current byte is 0xC0-0xC4 (the register really is the shift mode).",
+      "note": "MSI_System[7]. Values as on every MSI model in MSI's own software and the Linux msi-ec project. Written only if the current byte is 0x80-0x84 (no level active yet: MSI's code keeps bit 7 and clears bit 6) or 0xC0-0xC4 (the register really is the shift mode).",
       "expect": {
         "mask": "0xFF",
         "values": [
+          "0x80",
+          "0x81",
+          "0x82",
+          "0x83",
+          "0x84",
           "0xC0",
           "0xC1",
           "0xC2",
@@ -44,17 +49,21 @@
       "route": "scm",
       "class": "System",
       "index": 9,
-      "mask": "0xFF",
+      "mask": "0xF0",
       "values": {
-        "auto": "0x0D",
-        "silent": "0x1D",
-        "advanced": "0x8D"
+        "auto": "0x00",
+        "silent": "0x01",
+        "advanced": "0x08"
       },
       "verified": true,
-      "note": "EC 0xF4 (MSI_System[9]): auto 0x0D, silent 0x1D; custom curves 0x8D (bit 7 set, bit 6 clear), the value MSI's own software writes on every WMI v1 laptop (checked on a GF63 Thin 10SC). Written only if the current byte's low nibble is 0xD.",
+      "note": "EC 0xF4 (MSI_System[9]), high four bits only (the low ones are 0xD, or 0xC on e.g. the GE63 8RE and GP72 7REX, and are kept): auto 0x0D, silent 0x1D; custom curves 0x8D (bit 7 set, bit 6 clear), the value MSI's own software writes on every WMI v1 laptop (checked on a GF63 Thin 10SC). Written only if the low nibble is one seen on a real laptop: 0xC, 0xD, 0xB (GF63 Thin 9RCX), 0x8 or 0xA (GP75 Leopard 9SD, both noted by its owner next to MSI's own app).",
       "expect": {
         "mask": "0x0F",
         "values": [
+          "0x08",
+          "0x0A",
+          "0x0B",
+          "0x0C",
           "0x0D"
         ]
       }
@@ -67,11 +76,11 @@
       "min": 0,
       "max": 3,
       "verified": true,
-      "note": "MSI_System[8], low 2 bits. Written only if the current byte is 0x80-0x83.",
+      "note": "MSI_System[8], low 2 bits. MSI's software writes bit 7 as found + the level, and some models have bit 7 clear (msi-ec: P65 Creator; a tester's MS-16Q4 read 0x03). Written only if bits 2-4 are clear.",
       "expect": {
-        "mask": "0xFC",
+        "mask": "0x1C",
         "values": [
-          "0x80"
+          "0x00"
         ]
       },
       "testable": true
@@ -401,11 +410,18 @@
       "min": 50,
       "max": 100,
       "verified": true,
-      "note": "EC 0xEF through MSI's Dragon Center service (only when switched on in Settings), as on every WMI1 layout in msi-ec. Written only if bit 7 is set (the byte really is the charge limit).",
+      "note": "EC 0xEF through MSI's Dragon Center service (only when switched on in Settings), as on every WMI1 layout in msi-ec. Written if bit 7 is set (the byte really is the charge limit). Also accepted without bit 7: 0x00 (never set) or a plain 60/80/100, as many WMI1 laptops hold; a new limit is written with bit 7, as msi-ec does.",
+      "setBits": "0x80",
       "expect": {
         "mask": "0x80",
         "values": [
           "0x80"
+        ],
+        "bytes": [
+          "0x00",
+          "0x3C",
+          "0x50",
+          "0x64"
         ]
       }
     }
