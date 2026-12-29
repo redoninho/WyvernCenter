@@ -1,3 +1,4 @@
+using WyvernCenter.Core.Features;
 using WyvernCenter.Core.Profile;
 using WyvernCenter.Core.Safety;
 using WyvernCenter.Core.Scm;
@@ -60,12 +61,33 @@ public class ReportConclusionsTests : IDisposable
     [Fact]
     public void AcceptedLevelWithoutEffect_AndTooHot_AreToldApart()
     {
-        var none = Conclusions(Laptop(new VerifyResult("any", "Level", StepAnswer.No, "no clear difference: 53 W, 50 W", true)));
+        var none = Conclusions(Laptop(new VerifyResult("modeMeasure", "Level", StepAnswer.Skipped, "no clear difference: 53 W, 50 W", true)));
         Assert.Contains("accepted, but the CPU's power didn't change", none);
         Assert.Contains(ReportConclusions.NeedsDeveloper, none);
         var hot = Conclusions(Laptop(new VerifyResult("any", "Level", StepAnswer.Skipped, "stopped: the CPU reached 95 °C even with the lightest load", true)));
         Assert.Contains("Too hot to compare the MSI levels; changing the level itself works.", hot);
         Assert.DoesNotContain(ReportConclusions.NeedsDeveloper, hot);
+    }
+
+    /// <summary>Katana 15 HX (2026-12-29): the owner's No about the keyboard light was reported as the MSI level's.</summary>
+    [Fact]
+    public void KeyboardLightThatDoesNothing_IsNotBlamedOnTheLevel()
+    {
+        var text = Conclusions(Laptop(new VerifyResult("kbdChange", "Keyboard light", StepAnswer.No, "owner's answer; 3 → 0: accepted, read back 0", true)));
+        Assert.DoesNotContain("MSI level", text);
+        Assert.Contains("keyboard light", text);
+        Assert.Contains("RGB keyboard", text);
+    }
+
+    [Fact]
+    public void LevelWithoutEffect_BlamesTheCpuLimitOnlyWhenItWasOnDuringTheTest()
+    {
+        var now = new SupportReport.State("WMI v2", true, "charger", 96, "Efficiency", 100, 1800, "battery", null, false, false);
+        VerifyResult Level(string note) => new("modeMeasure", "Performance level", StepAnswer.Skipped, "no clear difference: 15 W, 15 W" + note, true);
+        Assert.Contains("CPU limit in Windows' power plan", Conclusions(Laptop(Level("")) with { Now = now }));
+        var lifted = Conclusions(Laptop(Level("; " + CpuLimitLift.Note)) with { Now = now });
+        Assert.DoesNotContain("CPU limit in Windows' power plan", lifted);
+        Assert.Contains(ReportConclusions.NeedsDeveloper, lifted);
     }
 
     [Fact]
@@ -183,7 +205,7 @@ public class ReportConclusionsTests : IDisposable
         Assert.Equal(new[]
         {
             "Access", "App", "Bios", "Blocks", "Board", "Check", "Control", "EcFlags", "EcRam", "Fans", "FanTests", "Firmware", "Format",
-            "Interface", "InterfaceVersion", "Model", "Profile", "Scm", "Support", "Unrecognised", "Writes",
+            "Interface", "InterfaceVersion", "Lights", "Model", "Profile", "Scm", "Support", "Unrecognised", "Writes",
         }, typeof(ReportData).GetProperties().Select(p => p.Name).Order(StringComparer.OrdinalIgnoreCase));
     }
 }

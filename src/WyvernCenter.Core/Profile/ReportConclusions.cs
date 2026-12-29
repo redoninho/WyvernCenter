@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using WyvernCenter.Core.Features;
 using WyvernCenter.Core.Monitoring;
 using WyvernCenter.Core.Safety;
 using WyvernCenter.Core.Verify;
@@ -48,16 +49,19 @@ public static class ReportConclusions
                 ? $"{g.Key} was set but the laptop didn't keep it. {NeedsDeveloper}"
                 : $"{g.Key} couldn't be set ({g.Last().Reason}, {g.Sum(r => r.Count)}×). {NeedsDeveloper}");
 
-        // Accepted is only ever set for the MSI level (see VerifyResult), whatever the step is called.
-        if (results.Any(r => r is { Accepted: true, Answer: StepAnswer.No }))
+        // The level step never answers No (ModeMeasurement.Verdict): a level without effect is Skipped, with this note.
+        if (results.FirstOrDefault(r => r is { Id: "modeMeasure", Accepted: true } && r.Notes.StartsWith("no clear difference:", StringComparison.Ordinal)) is { } level)
             lines.Add("The MSI level is accepted, but the CPU's power didn't change with it. " + (
                 i.Now is { Power: "battery" } ? "Wyvern sees it on battery now: try again on the charger."
-                : i.Now is { CpuMaxPercent: < 100 } or { CpuMaxMhz: > 0 } ? "A CPU limit in Windows' power plan is on, which can hide the difference."
+                : !level.Notes.Contains(CpuLimitLift.Note, StringComparison.Ordinal) && i.Now is ({ CpuMaxPercent: < 100 } or { CpuMaxMhz: > 0 }) ? "A CPU limit in Windows' power plan is on, which can hide the difference."
                 : "Something else limits the CPU on this laptop. " + NeedsDeveloper));
         if (results.FirstOrDefault(r => r.Answer == StepAnswer.Skipped && Regex.IsMatch(r.Notes, "CPU reached|didn't cool down|failsafe engaged")) is { } hot)
             lines.Add("Too hot to compare the MSI levels" + (hot.Accepted ? "; changing the level itself works." : "."));
-        foreach (var r in results.Where(r => r is { Accepted: false, Answer: StepAnswer.No }))
-            lines.Add($"In the check, the owner answered No to \"{r.Title}\".");
+        foreach (var r in results.Where(r => r.Answer == StepAnswer.No))
+            lines.Add(r is { Id: "kbdChange", Accepted: true }
+                ? "The laptop takes the keyboard light setting, but the owner saw no change. Normal for an RGB keyboard, which has its own chip; " +
+                  (i.Lights?.Any(l => !l.EndsWith("not controlled", StringComparison.Ordinal)) == true ? "Wyvern found that chip, and its buttons use it now." : "its buttons are hidden now.")
+                : $"In the check, the owner answered No to \"{r.Title}\".");
 
         if (i.MsiServices.Any(s => s.Status.StartsWith("running", StringComparison.OrdinalIgnoreCase)))
             lines.Add("MSI's own software is running and can change the same settings behind Wyvern's back.");

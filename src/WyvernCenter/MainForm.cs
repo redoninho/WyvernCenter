@@ -170,9 +170,12 @@ public sealed class MainForm : ScrollForm
         backlightButtons = L.Row(4, 34, i =>
         {
             var b = new RButton { Text = BacklightNames[i], BorderColor = Theme.Accent };
-            b.Click += (_, _) => app.SetSetting("kbdBacklight", i, "Backlight");
+            b.Click += (_, _) => app.SetBacklight(i);
             return b;
         });
+        // On every laptop: without an RGB keyboard Wyvern knows, the window says so and how to get it added.
+        var btnColors = L.Add(new RButton { Text = "Keyboard colours…", Glyph = Glyphs.Palette, BorderColor = Theme.Accent }, 34);
+        btnColors.Click += (_, _) => app.ShowKeyboard();
         L.Space(4);
 
         // ---- Battery ----------------------------------------------------------------------
@@ -357,8 +360,9 @@ public sealed class MainForm : ScrollForm
         {
             var level = i;
             yield return new("keyboard", $"backlight: {BacklightNames[i].ToLowerInvariant()}", null,
-                () => app.SetSetting("kbdBacklight", level, "Backlight"), app.KeyboardLightFits && app.Ec.IsAvailable("kbdBacklight"));
+                () => app.SetBacklight(level), app.BacklightAvailable);
         }
+        yield return new("keyboard", "keyboard colours…", null, app.ShowKeyboard);
         foreach (var pct in ChargePresets)
             yield return new("battery", $"charge limit: {pct}%", null, () => app.SetSetting("chargeLimit", pct, "Charge limit"), app.Ec.IsAvailable("chargeLimit") && !app.NotOnThisLaptop("chargeLimit"));
         yield return new("app", "settings", "s", app.ShowSettings);
@@ -523,14 +527,14 @@ public sealed class MainForm : ScrollForm
         for (var i = 1; i < refreshButtons.Count; i++)
             refreshButtons[i].Activated = !app.Settings.RefreshAuto && refreshButtons[i].Text == $"{hz}Hz";
 
-        var level = app.Cached("kbdBacklight");
+        var level = app.BacklightLevel;
         lblKeyboard.Text = level is int lv and >= 0 and < 4 ? $"Keyboard: backlight {BacklightNames[lv].ToLowerInvariant()}"
-            : app.KeyboardLightFits ? "Keyboard" : "Keyboard: use its own keys for the light";
+            : app.KeyboardLightFits || app.KeyboardColors ? "Keyboard" : "Keyboard: use its own keys for the light";
         for (var i = 0; i < backlightButtons.Count; i++)
         {
             backlightButtons[i].Activated = level == i;
-            backlightButtons[i].Visible = app.KeyboardLightFits; // no dead buttons where its own chip runs the light
-            backlightButtons[i].Enabled = app.KeyboardLightFits && ec.IsAvailable("kbdBacklight");
+            backlightButtons[i].Visible = app.KeyboardLightFits || app.KeyboardColors; // no dead buttons where its own chip runs the light
+            backlightButtons[i].Enabled = app.BacklightAvailable;
         }
         lblMsiApps.Text = MsiServices.Summary(app.MsiApps).ToLowerInvariant() + " ?";
         lblMsiApps.ForeColor = app.MsiApps.Any(MsiServices.Interferes) ? Theme.Warn : Theme.ForeDim;

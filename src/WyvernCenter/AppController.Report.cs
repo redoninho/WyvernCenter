@@ -157,7 +157,8 @@ public sealed partial class AppController
             Ec.Profile, FansNow(), StateNow(), writeHistory.Snapshot(),
             bridge is not { Installed: true } ? SupportReport.MsiServiceRoute.NotInstalled
                 : Settings.UseMsiService ? SupportReport.MsiServiceRoute.On : SupportReport.MsiServiceRoute.Off,
-            FanRemedy: FanCurveState.Text is { Length: > 0 } fans ? fans : null);
+            FanRemedy: FanCurveState.Text is { Length: > 0 } fans ? fans : null,
+            Lights: lights.Found.Select(c => c.ToString()).ToList(), LightResult: lights.Last);
         File.WriteAllText(Path.Combine(folder, "report.md"), SupportReport.Build(report));
         return folder;
     }

@@ -145,7 +145,7 @@ public sealed partial class AppController
         if (!checkRunning) return;
         calibrationStop?.Cancel(); // now, not when the message below arrives: nothing new may start
         VerifyLoad(false);
-        hw.Enqueue(() => { verify?.PutBack(); });
+        hw.Enqueue(() => { PutCpuLimitBack(); verify?.PutBack(); });
         Post(() => StopCheck("the laptop went to sleep"));
         hw.WaitIdle(TimeSpan.FromSeconds(4));
     }

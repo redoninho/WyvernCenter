@@ -95,6 +95,8 @@ public sealed class AppSettings
     public string? CalibrationHiddenOn { get; set; }
     /// <summary>The firmware on which the owner said the keyboard light doesn't change (its buttons are hidden).</summary>
     public string? KeyboardLightDeadOn { get; set; }
+    /// <summary>The colour picked for an RGB keyboard; null until the user picks one.</summary>
+    public KeyboardLightChoice? KeyboardLight { get; set; }
 
     // v0.2.0 fields, read once for migration and then dropped from the file.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Mode { get; set; }

@@ -1,3 +1,4 @@
+using WyvernCenter.Core.Features;
 using WyvernCenter.Core.Verify;
 using WyvernCenter.UI;
 
@@ -35,6 +36,7 @@ public sealed class VerifyForm : ScrollForm
     // The performance-level step: the run in progress, and what the report needs (power source, the firmware's bytes
     // before the switch and part-way into the test level).
     private ModeMeasurement? measure;
+    private bool limitLifted;
     private bool applied, viewing;
     private PowerLineStatus powerAtStart;
     private IReadOnlyDictionary<string, int>? firmwareBefore, firmwareDuring;
@@ -433,6 +435,8 @@ public sealed class VerifyForm : ScrollForm
         app.SampleArrived += OnSample;
         app.AddViewer();
         viewing = true;
+        limitLifted = false;
+        app.VerifyLiftCpuLimit(lifted => limitLifted = lifted); // well before the first readings that count
         app.VerifyLoad(true);
         lblLive.Text = measure.Progress(DateTime.Now, null, levelNow);
     }
@@ -509,6 +513,7 @@ public sealed class VerifyForm : ScrollForm
             var diagnostics = new[]
             {
                 note,
+                limitLifted ? CpuLimitLift.Note : "",
                 m.Trace(levelNow, levelTest),
                 m.LoadShare < 1 ? $"with {m.LoadShare * 100:F0} % of the CPU's threads (hotter at more)" : "",
                 powerAtStart switch { PowerLineStatus.Online => "plugged in", PowerLineStatus.Offline => "on battery", _ => "power source unknown" },

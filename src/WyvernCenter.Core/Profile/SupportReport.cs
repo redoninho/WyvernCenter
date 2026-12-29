@@ -54,7 +54,10 @@ public static class SupportReport
         IReadOnlyList<WriteRecord>? Writes = null,
         MsiServiceRoute ServiceRoute = MsiServiceRoute.NotInstalled,
         // One line on what Wyvern did about a fan that didn't turn; null when nothing was needed.
-        string? FanRemedy = null);
+        string? FanRemedy = null,
+        // Lighting chips by model number (no serial numbers or device paths), and what the last change did.
+        IReadOnlyList<string>? Lights = null,
+        string? LightResult = null);
 
     public static readonly IReadOnlyList<ScmClass> ClassesToDump =
         Enum.GetValues<ScmClass>().Where(c => c is not (ScmClass.MasterBattery or ScmClass.SlaveBattery)).ToList();
@@ -106,6 +109,7 @@ public static class SupportReport
         }
         var installed = i.MsiServices.Where(s => s.Status != NotInstalled).ToList();
         sb.AppendLine("- MSI software: " + (installed.Count == 0 ? "none installed" : string.Join("; ", installed.Select(s => $"{s.Name}: {s.Status}"))));
+        if (i.Lights is { Count: > 0 } lights) sb.AppendLine($"- Keyboard lighting chips: {string.Join("; ", lights)}{(i.LightResult is null ? "" : $". Last change: {i.LightResult}")}");
         if (i.PowerTuning is not null) sb.AppendLine($"- Intel power tuning (Dynamic Tuning / DPTF): {Clean(i.PowerTuning, 300)}");
         if (NotExposed(i) is { Count: > 0 } missing) sb.AppendLine($"- Not offered by this laptop's firmware interface: {string.Join(", ", missing)}");
         if (i.Dsdt is { } dsdt)
@@ -243,6 +247,7 @@ public static class SupportReport
             Fans = i.Fans?.ToDictionary(f => f.Name, f => new[] { f.Asked, f.Rpm, f.TempC }),
             FanTests = i.Check?.Fans?.Select(t => new ReportData.FanTest(t.Fan, t.Step, t.Before, t.Peak, t.Asked, t.Seconds, t.TempC)).ToList(),
             Check = i.Check is { } c ? new ReportData.CheckInfo(c.App, c.When?.ToString("yyyy-MM-dd"), c.Results.Select(Step).ToList()) : null,
+            Lights = i.Lights is { Count: > 0 } ? i.Lights : null,
             Writes = writes.Where(kept.Contains).Select(w => Line(w, i.Profile)).ToList(),
         };
     }

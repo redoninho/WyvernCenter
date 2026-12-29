@@ -1,0 +1,63 @@
+WYVERN-DATA 1 chars=4061 sum=0fc605437f0a
+{"format":1,"app":"0.6.2","interface":"wmi2","interfaceVersion":"2.8","a
+ccess":"WMI v2","firmware":"1587EMS1.106 01072026 17:26:53","board":"MS-
+1587","model":"Katana 15 HX B14WEK","bios":"E1587IMS.108","support":"Gen
+eric","profile":"MSI laptop (WMI v2, generic)","control":true,"ecFlags":
+129,"ecRam":"00800000000000000000000000000000000000000000000000000000000
+0000000000000000000000A05000008243B5B03xxxx0D01005181xxxxxxxxxxxxxxxxxxx
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+xxxxx3400323940464C526E1E171E2D445A7171692D31383E444A260032373C41464B641
+7171E2D445A7171422B30353A3F44060500060600330031353837454D53312E313036303
+130373230323631373A32363A35330000000800000124000000000102014700000000000
+0C2834D0005E40007000000080000E20000A2120000C10001000F00C2000000007000286
+400296400000000010000","blocks":{"GetAp(0)":"0000C283E4","GetAp(1)":"4D0
+005","GetFan(0)":"01020147","GetFan(1)":"1E171E2D445A7171","GetFan(2)":"
+17171E2D445A7171","GetTemperature(1)":"00526E323940464C","GetTemperature
+(2)":"004B6432373C4146","GetThermal(3)":"06050006060033","GetDevice(1)":
+"3B5B0824","GetBios(1)":"000F00C2000001","GetPower(0)":"030008"},"unreco
+gnised":[],"fans":{"CPU":[30,1818,52],"GPU":[23,1467,38]},"fanTests":[{"
+fan":"CPU","step":"Cooler Boost","before":2742,"peak":6153,"asked":45,"s
+econds":0.7,"tempC":53},{"fan":"GPU","step":"Cooler Boost","before":1476
+,"peak":3287,"asked":23,"seconds":0.7}],"check":{"app":"0.6.2","date":"2
+026-12-29","steps":[{"id":"sensors","answer":"Yes","accepted":false,"not
+e":"CPU 54 C , fan 2742 RPM / GPU - , fan 1490 RPM"},{"id":"kbdChange","
+answer":"No","accepted":true,"note":"owner's answer; 3 -> 0: accepted, r
+ead back 0; put back 3: done"},{"id":"modeMeasure","answer":"Skipped","a
+ccepted":true,"note":"no clear difference: Super Battery 15 W, 1.4 GHz
+, max 53 C -> Extreme 15 W, 1.4 GHz, max 53 C; Super Battery 14 , 14 , 1
+4 , 15 , 15 , 15 , 15 , 14 , 15 , 15 , 14 , 15 W; Extreme 17 , 18 , 1
+6 , 15 , 15 , 15 W (every 5 s); plugged in; firmware bytes changed by th
+e switch: EC 0x80 0x00->0x29, EC 0x9E 0x38->0x32, EC 0xC9 0xAC->0xAF, E
+C 0xD2 0xC2->0xC4, EC 0xEB 0x0F->0x00, EC 0xF4 0x2A->0x2B; 0xC2 -> 0xC4
+: accepted, read back 0xC4; put back 0xC2: done"},{"id":"boostChange","a
+nswer":"Yes","accepted":true,"note":"fan 2742 RPM -> 6153 RPM; 0 -> 1: a
+ccepted, read back 1; put back 0: done"},{"id":"chargeChange","answer":"
+Yes","accepted":true,"note":"read back; 100 -> 80: accepted, read back 8
+0; put back 100: done"}]},"writes":["shiftMode@EC[0xD2] 0xC4:0xC1=0xC1 O
+k x2","cpuCurveSpeed0@GetFan(1)[1] 0x3C:0x2D=0x2D Ok","cpuCurveSpeed1@Ge
+tFan(1)[2] 0x69:0x53=0x53 Ok","cpuCurveSpeed2@GetFan(1)[3] 0x80:0x69=0x6
+9 Ok","cpuCurveSpeed3@GetFan(1)[4] 0x96:0x80=0x80 Ok","cpuCurveSpeed4@Ge
+tFan(1)[5] 0x96:0x8F=0x8F Ok","gpuCurveSpeed0@GetFan(2)[1] 0x3C:0x2D=0x2
+D Ok","gpuCurveSpeed1@GetFan(2)[2] 0x69:0x53=0x53 Ok","gpuCurveSpeed2@Ge
+tFan(2)[3] 0x80:0x69=0x69 Ok","gpuCurveSpeed3@GetFan(2)[4] 0x96:0x80=0x8
+0 Ok","gpuCurveSpeed4@GetFan(2)[5] 0x96:0x8F=0x8F Ok","shiftMode@EC[0xD2
+] 0xC1:0xC2=0xC2 Ok","cpuCurveSpeed0@GetFan(1)[1] 0x2D:0x17=0x17 Ok","cp
+uCurveSpeed1@GetFan(1)[2] 0x53:0x1E=0x1E Ok","cpuCurveSpeed2@GetFan(1)[3
+] 0x69:0x2D=0x2D Ok","cpuCurveSpeed3@GetFan(1)[4] 0x80:0x44=0x44 Ok","cp
+uCurveSpeed4@GetFan(1)[5] 0x8F:0x5A=0x5A Ok","cpuCurveSpeed5@GetFan(1)[6
+] 0x96:0x71=0x71 Ok","cpuCurveSpeed6@GetFan(1)[7] 0x96:0x71=0x71 Ok","gp
+uCurveSpeed0@GetFan(2)[1] 0x2D:0x17=0x17 Ok","gpuCurveSpeed1@GetFan(2)[2
+] 0x53:0x1E=0x1E Ok","gpuCurveSpeed2@GetFan(2)[3] 0x69:0x2D=0x2D Ok","gp
+uCurveSpeed3@GetFan(2)[4] 0x80:0x44=0x44 Ok","gpuCurveSpeed4@GetFan(2)[5
+] 0x8F:0x5A=0x5A Ok","gpuCurveSpeed5@GetFan(2)[6] 0x96:0x71=0x71 Ok","gp
+uCurveSpeed6@GetFan(2)[7] 0x96:0x71=0x71 Ok","fanMode@EC[0xD4] 0x4D:0x4D
+=? Ok alreadySet x20","kbdBacklight@EC[0xD3] 0x80:0x82=0x82 Ok","kbdBack
+light@EC[0xD3] 0x82:0x83=0x83 Ok","kbdBacklight@EC[0xD3] 0x83:0x81=0x8
+1 Ok","kbdBacklight@EC[0xD3] 0x81:0x83=0x83 Ok","chargeLimit@EC[0xD7] 0x
+D0:0xD0=? Ok alreadySet","kbdBacklight@EC[0xD3] 0x83:0x80=0x80 Ok x2","k
+bdBacklight@EC[0xD3] 0x80:0x83=0x83 Ok","shiftMode@EC[0xD2] 0xC2:0xC4=0x
+C4 Ok","shiftMode@EC[0xD2] 0xC4:0xC2=0xC2 Ok","coolerBoost@EC[0x98] 0x06
+:0x86=0x86 Ok","coolerBoost@EC[0x98] 0x86:0x06=0x06 Ok","chargeLimit@EC[
+0xD7] 0xE4:0xD0=0xD0 Ok x2","chargeLimit@EC[0xD7] 0xD0:0xE4=0xE4 Ok x2"]
+}
+WYVERN-END

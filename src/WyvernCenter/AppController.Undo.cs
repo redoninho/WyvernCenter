@@ -16,7 +16,7 @@ public sealed partial class AppController
     /// There is something of Wyvern's to undo. Also where changes are switched off or the laptop isn't set up: Restore
     /// works there too.
     /// </summary>
-    public bool CanRestore => undoWaiting || (IsAdmin && SecureStorage.Ready && (Settings.PowerModeOriginals?.For(OnCharger) ?? Settings.OriginalPowerMode) is not null);
+    public bool CanRestore => undoWaiting || Settings.KeyboardLight is not null || (IsAdmin && SecureStorage.Ready && (Settings.PowerModeOriginals?.For(OnCharger) ?? Settings.OriginalPowerMode) is not null);
     private volatile bool undoWaiting;
 
     private void RefreshCanRestore() =>
@@ -147,7 +147,7 @@ public sealed partial class AppController
     private void StartLookingAgain(bool wokeUp)
     {
         if (quitting) return;
-        if (wokeUp) applyWanted = true;
+        if (wokeUp) applyWanted = lightWanted = true;
         chargeWanted |= wokeUp || !ChargeThroughMsi;
         lookingAgain = true;
         lookStep = 0;
@@ -189,6 +189,8 @@ public sealed partial class AppController
         finally
         {
             if (last) lookingAgain = applyWanted = false;
+            if (lightWanted) QueueKeyboardLight(); // after everything that matters
+            if (last) lightWanted = false;
         }
     }
 

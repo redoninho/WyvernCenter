@@ -58,7 +58,7 @@ It lives in the tray, uses about 20 MB of RAM in the background, and installs no
 - **Monitor:** where the watts go (CPU, RAM, GPU, screen, keyboard, fans, other), and two-minute graphs of every reading.
 - **Max Cooling:** all fans to full speed: the firmware's Cooler Boost on newer laptops, the firmware fan curves on older
   ones. Turning it off puts your fans back.
-- **Other controls:** keyboard backlight and screen refresh rate (automatic on charger and battery).
+- **Other controls:** keyboard backlight (and colours, by zone where possible, on RGB keyboards it recognises) and screen refresh rate (automatic on charger and battery).
 - **Calibration:** on a new laptop the first start opens a window that tries each setting for a moment, puts it back, and
   lists what works on your laptop. No questions, a minute at most; the fans get loud for a few seconds. You can skip it:
   nothing is locked without it. Run it again in Settings → This laptop → Calibrate.

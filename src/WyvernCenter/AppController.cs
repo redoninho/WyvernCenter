@@ -21,7 +21,7 @@ public readonly record struct Sensors(int? CpuTemp, int? CpuFan, int? GpuTemp, i
 /// </summary>
 public sealed partial class AppController : ApplicationContext
 {
-    public const string Version = "0.6.2";
+    public const string Version = "0.6.3";
 
     public AppSettings Settings { get; }
     public EcController Ec { get; }
@@ -106,6 +106,12 @@ public sealed partial class AppController : ApplicationContext
 #endif
         log = new WriteLog(Path.Combine(AppSettings.Dir, "log.txt"));
         cpu = new WindowsCpuPower(CpuOriginalsFile);
+        cpuLimit = new CpuLimitLift(cpu);
+        WyvernCenter.Core.Keyboard.IHid hid = new WyvernCenter.Core.Keyboard.WindowsHid();
+#if DEBUG
+        if (demo) hid = new DemoHid();
+#endif
+        lights = new(hid, systemModel ?? "", SteelSeriesAppRuns);
 
         ModelProfile? profile = null;
         IScmTransport scm = new UnavailableScm();
@@ -232,6 +238,7 @@ public sealed partial class AppController : ApplicationContext
         if (Settings.RefreshAuto) ApplyAutoRefresh();
         // One short use of MSI's service at start, if switched on: read the charge limit and put it back if it was lost.
         hw.Enqueue(() => { RefreshCacheNow(includeBridge: Settings.UseMsiService); ReapplyChargeLimit(); Notify(); });
+        StartKeyboardLight();
 
         // Once, after updating to the version with MSI's fan-curve rule on every model: say what changed, where curves run.
         if (!demo && !Settings.FanRuleNoticeShown && Store.ActiveId is not null && !Ec.ReadOnlyMode && FanCurveRules.Writable(Ec.Profile))
@@ -1370,6 +1377,7 @@ public sealed partial class AppController : ApplicationContext
     public void VerifyRevert(VerifyStep step, Action<bool, string> done) => hw.Enqueue(() =>
     {
         fanResponse.End();
+        PutCpuLimitBack();
         var (ok, note) = verify?.Revert(step) ?? (true, "");
         RefreshCacheNow();
         Post(() => { done(ok, note); Notify(); });
@@ -1405,6 +1413,48 @@ public sealed partial class AppController : ApplicationContext
         Post(() => done(Name(now), Name(test)));
     });
 
+    /// <summary>
+    /// The level step: takes the profile's own CPU limit out of the way (<see cref="CpuLimitLift"/>). It comes back with
+    /// the step's other values, or when the session ends in any other way.
+    /// </summary>
+    public void VerifyLiftCpuLimit(Action<bool> done) => hw.Enqueue(() =>
+    {
+        var lifted = false;
+        try
+        {
+            if (verify is not null && !Ec.ReadOnlyMode)
+            {
+                ReleaseTempCap(applied); // or its next tick would set the profile's cap again in the middle of the test
+                liftedPlan = WindowsCpuPower.ActivePlan();
+                lifted = cpuLimit.Lift(applied);
+            }
+        }
+        catch (Exception ex)
+        {
+            log.Append("verify: couldn't lift the CPU limit: " + ex.Message);
+            PutCpuLimitBack();
+        }
+        Post(() => done(lifted));
+    });
+
+    private CpuLimitLift cpuLimit = null!;
+    /// <summary>The power plan the limit was lifted in. Hardware thread.</summary>
+    private Guid? liftedPlan;
+
+    /// <summary>Hardware thread.</summary>
+    private void PutCpuLimitBack()
+    {
+        if (!cpuLimit.Active) return;
+        try
+        {
+            // The user switched Windows power plan meanwhile: the plan the limit came out of gets it back too.
+            if (liftedPlan is Guid old && WindowsCpuPower.ActivePlan() is Guid now && now != old)
+                cpu.SetMaxFrequencyOn(old, cpuLimit.CapMhz);
+            cpuLimit.PutBack();
+        }
+        catch (Exception ex) { log.Append("verify: couldn't put the CPU limit back: " + ex.Message); }
+    }
+
     // The measure step's CPU load. Its own deadline stops it even if the wizard stops feeding samples.
     private readonly object verifyLoadLock = new();
     private CpuLoad? verifyLoad;
@@ -1437,6 +1487,7 @@ public sealed partial class AppController : ApplicationContext
     private void EndSessionNow()
     {
         VerifyLoad(false);
+        PutCpuLimitBack();
         if (verify is not null)
         {
             foreach (var note in verify.End().Where(n => n != "")) log.Append("verify: " + note);
@@ -1512,6 +1563,8 @@ public sealed partial class AppController : ApplicationContext
         Store.ActiveId = null; // back to "nothing picked": Wyvern Center writes nothing until a profile is chosen again
         applied = null;
         if (AutoOn) SetAuto(false, apply: false);
+        var hadLight = Settings.KeyboardLight is not null;
+        Settings.KeyboardLight = null;
         Settings.ChargeLimit = null; // the original limit comes back and stays (not re-applied at start-up)
         var restoreOnAc = OnCharger; // Windows only lets the mode of the source in use be set; the other waits for its turn
         var powerMode = OriginalModes.For(restoreOnAc);
@@ -1547,6 +1600,7 @@ public sealed partial class AppController : ApplicationContext
             {
                 results.Add(new SetResult("gpuClock", SetOutcome.Failed, ex.Message));
             }
+            if (hadLight) results.Add(LightResult(lightWork.Run(lights.BackToSaved)));
             tempGovernor.Reset(); // the power plan's own values come back just below
             tempCapWritten = null;
             tempCapActive = false;

@@ -124,6 +124,7 @@ internal static class Demo
     /// </summary>
     public static void PretendScreen(string[] args)
     {
+        DemoHid.Present = args.Contains("--rgb");
         DemoWmi2.Major = (byte)(args.Contains("--wmi3") ? 3 : 2);
         if (args.Contains("--changes-off"))
         {
@@ -396,6 +397,7 @@ internal static class Demo
                 DemoWmi2.CpuTemp = 47;
                 if (DemoWmi2.Writes > 0) throw new InvalidOperationException($"{DemoWmi2.Writes} writes before the user did anything");
                 if (app.CalibrationLine is null) throw new InvalidOperationException("no calibration line on a new laptop");
+                Must(DemoHid.Reports == 0, "the RGB keyboard was changed before the user did anything");
             });
             CalibrateForm? cal = null;
             Add("opened again", () => true, () => app.ShowMain());
@@ -457,6 +459,49 @@ internal static class Demo
             MainForm? ready = null;
             Add("ready main", () => true, () => { ready = new MainForm(app); ShowUnseen(ready); });
             Add("ready main shot", () => Held(2), () => { Save(ready!, dir, "3-main-window-calibrated"); ready!.Close(); });
+            if (!DemoHid.Present)
+            {
+                KeyboardNoteForm? note = null;
+                Add("keyboard note", () => true, () => { app.ShowKeyboard(); note = Application.OpenForms.OfType<KeyboardNoteForm>().Single(); });
+                Add("keyboard note shot", () => Held(1), () => { Save(note!, dir, "3c-keyboard-note"); note!.Close(); });
+            }
+            if (DemoHid.Present)
+            {
+                Add("firmware light first", () => true, () => app.SetBacklight(2));
+                Add("colour", () => !app.Busy && Held(1), () =>
+                {
+                    Must(DemoHid.Reports == 0 && app.BacklightLevel == 2, "the brightness buttons went to the chip before a colour was picked");
+                    app.SetKeyboardLight(new WyvernCenter.Core.Keyboard.LightColor[] { new(0, 0, 255), new(0, 0, 255), new(0, 0, 255), new(0, 0, 255) }, 2);
+                });
+                Add("dimmed", () => !app.Busy && Held(1), () => { Must(DemoHid.Reports == 2, $"{DemoHid.Reports} reports for a colour"); app.SetBacklight(3); });
+                Add("rgb main", () => !app.Busy && Held(1), () =>
+                {
+                    Must(DemoHid.Reports == 4 && app.Settings.KeyboardLight is { Level: 3, Colors: { Length: 4 } }, "the brightness wasn't sent or remembered");
+                    ready = new MainForm(app);
+                    ShowUnseen(ready);
+                });
+                Add("rgb main shot", () => Held(2), () => { Save(ready!, dir, "3a-main-window-rgb-keyboard"); ready!.Close(); });
+                KeyboardForm? keys = null;
+                Add("keyboard window", () => true, () =>
+                {
+                    app.ShowKeyboard();
+                    keys = Application.OpenForms.OfType<KeyboardForm>().Single();
+                    keys.DemoPick(null, new(255, 0, 0));
+                });
+                Add("zone colour", () => !app.Busy && Held(1), () => keys!.DemoPick(3, new(64, 128, 255)));
+                Add("keyboard shot", () => !app.Busy && Held(1), () =>
+                {
+                    Must(DemoHid.Reports == 14 && app.Settings.KeyboardLight!.Colors.SequenceEqual(new[] { "#FF0000", "#FF0000", "#FF0000", "#4080FF" }),
+                        $"zones: {DemoHid.Reports} reports, {string.Join(" ", app.Settings.KeyboardLight!.Colors)}");
+                    Save(keys!, dir, "3c-keyboard-colours");
+                    app.ForgetKeyboardLight();
+                });
+                Add("keyboard forgotten", () => !app.Busy && Held(1), () =>
+                {
+                    Must(DemoHid.Reports == 15 && app.Settings.KeyboardLight is null, "the keyboard didn't go back to its own lighting");
+                    keys!.Close();
+                });
+            }
             SettingsForm? settings = null;
             Add("settings", () => true, () => { settings = new SettingsForm(app); ShowUnseen(settings); });
             Add("settings shot", () => Held(1), () => { Save(settings!, dir, "3b-settings"); settings!.Close(); });
@@ -531,6 +576,19 @@ internal static class Demo
         Directory.CreateDirectory(dir);
         timer.Start();
     }
+}
+
+/// <summary>With --rgb: a 4-zone RGB keyboard that remembers what it was sent.</summary>
+internal sealed class DemoHid : WyvernCenter.Core.Keyboard.IHid, WyvernCenter.Core.Keyboard.IHidLink
+{
+    public static bool Present;
+    public static volatile int Reports;
+    public IReadOnlyList<WyvernCenter.Core.Keyboard.HidDevice> List(IReadOnlySet<int> vendors) => !Present
+        ? Array.Empty<WyvernCenter.Core.Keyboard.HidDevice>()
+        : new[] { new WyvernCenter.Core.Keyboard.HidDevice("demo", 0x1462, 0x1601, 0x0100, 0x00FF, 1, 64, 0) };
+    public WyvernCenter.Core.Keyboard.IHidLink Open(WyvernCenter.Core.Keyboard.HidDevice device) => this;
+    public void SetFeature(byte[] report) => Reports++;
+    public void Dispose() { }
 }
 
 /// <summary>

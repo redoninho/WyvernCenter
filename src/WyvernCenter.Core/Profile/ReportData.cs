@@ -41,6 +41,8 @@ public sealed record ReportData
     public IReadOnlyDictionary<string, int?[]>? Fans { get; init; }
     public IReadOnlyList<FanTest>? FanTests { get; init; }
     public CheckInfo? Check { get; init; }
+    /// <summary>Lighting chips: USB model numbers and report shape only.</summary>
+    public IReadOnlyList<string>? Lights { get; init; }
     /// <summary>"shiftMode@System[7] 0x80:0xC2=0x80 Failed didNotHold x2" (before:wanted=read back).</summary>
     public IReadOnlyList<string>? Writes { get; init; }
 

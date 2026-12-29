@@ -1,0 +1,57 @@
+WYVERN-DATA 1 chars=3723 sum=666718107c86
+{"format":1,"app":"0.6.2","interface":"wmi2","interfaceVersion":"2.8","a
+ccess":"WMI v2","firmware":"1587EMS1.106 01072026 17:26:53","board":"MS-
+1587","model":"Katana 15 HX B14WEK","bios":"E1587IMS.108","support":"Gen
+eric","profile":"MSI laptop (WMI v2, generic)","control":true,"ecFlags":
+129,"ecRam":"00800000000000000000000000000000000000000000000000000000000
+0000000000000000000000A05000008243B5B03xxxx8D01005181xxxxxxxxxxxxxxxxxxx
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+xxxxx5000323940464C526E963C698096969696692D31383E444A4A0032373C41464B649
+63C698096969696422B30353A3F440605000606004C0031353837454D53312E313036303
+130373230323631373A32363A3533000000080000012400000000004C005600000000000
+0C4834D0005E400070000002F0000E20000A2120000C10001000000C20000000070003F6
+4003B6400000000030600","blocks":{"GetAp(0)":"0000C483E4","GetAp(1)":"4D0
+005","GetFan(0)":"004C0056","GetFan(1)":"963C698096969696","GetFan(2)":"
+963C698096969696","GetTemperature(1)":"00526E323940464C","GetTemperature
+(2)":"004B6432373C4146","GetThermal(3)":"0605000606004C","GetDevice(1)":
+"3B5B0824","GetBios(1)":"000000C2000001","GetPower(0)":"030008"},"unreco
+gnised":[],"fans":{"CPU":[150,6315,80],"GPU":[150,5517,74]},"fanTests":[
+],"check":{"app":"0.6.2","date":"2026-12-29","steps":[{"id":"sensors","a
+nswer":"Yes","accepted":true,"note":"CPU 79 C , fan 6400 RPM"},{"id":"sh
+iftMode","answer":"Yes","accepted":true,"note":"0xC4 -> 0xC2: accepted
+, read back 0xC2; put back 0xC4: done"},{"id":"fanControl","answer":"Ski
+pped","accepted":false,"note":"can be set; the fan was already fast; mod
+e 0x4D: fan 6400 RPM -> 6956 RPM; mode 0x8D: fan 6400 RPM -> 6666 RPM"},
+{"id":"chargeLimit","answer":"Yes","accepted":true,"note":"100 -> 80: ac
+cepted, read back 80; put back 100: done"},{"id":"kbdBacklight","answer"
+:"Yes","accepted":true,"note":"3 -> 0: accepted, read back 0; put back 3
+: done"},{"id":"maxCooling","answer":"Yes","accepted":true,"note":"
+0 -> 1: accepted, read back 1; put back 0: done"}]},"writes":["cpuCurveS
+peed2@GetFan(1)[3] 0x53:0x69=0x69 Ok","cpuCurveSpeed1@GetFan(1)[2] 0x3C:
+0x53=0x53 Ok","cpuCurveSpeed0@GetFan(1)[1] 0x26:0x2D=0x2D Ok","gpuCurveS
+peed4@GetFan(2)[5] 0x80:0x8F=0x8F Ok","gpuCurveSpeed3@GetFan(2)[4] 0x69:
+0x80=0x80 Ok","gpuCurveSpeed2@GetFan(2)[3] 0x53:0x69=0x69 Ok","gpuCurveS
+peed1@GetFan(2)[2] 0x3C:0x53=0x53 Ok","gpuCurveSpeed0@GetFan(2)[1] 0x26:
+0x2D=0x2D Ok","shiftMode@EC[0xD2] 0xC1:0xC4=0xC4 Ok","cpuCurveSpeed4@Get
+Fan(1)[5] 0x8F:0x96=0x96 Ok","cpuCurveSpeed3@GetFan(1)[4] 0x80:0x96=0x9
+6 Ok","cpuCurveSpeed2@GetFan(1)[3] 0x69:0x80=0x80 Ok","cpuCurveSpeed1@Ge
+tFan(1)[2] 0x53:0x69=0x69 Ok","cpuCurveSpeed0@GetFan(1)[1] 0x2D:0x3C=0x3
+C Ok","gpuCurveSpeed4@GetFan(2)[5] 0x8F:0x96=0x96 Ok","gpuCurveSpeed3@Ge
+tFan(2)[4] 0x80:0x96=0x96 Ok","gpuCurveSpeed2@GetFan(2)[3] 0x69:0x80=0x8
+0 Ok","gpuCurveSpeed1@GetFan(2)[2] 0x53:0x69=0x69 Ok","gpuCurveSpeed0@Ge
+tFan(2)[1] 0x2D:0x3C=0x3C Ok","shiftMode@EC[0xD2] 0xC4:0xC2=0xC2 Ok","sh
+iftMode@EC[0xD2] 0xC2:0xC4=0xC4 Ok","fanMode@EC[0xD4] 0x4D:0x4D=? Ok alr
+eadySet x16","cpuCurveSpeed2@GetFan(1)[3] 0x80:0x96=0x96 Ok x2","cpuCurv
+eSpeed1@GetFan(1)[2] 0x69:0x96=0x96 Ok x2","cpuCurveSpeed0@GetFan(1)[1
+] 0x3C:0x96=0x96 Ok x2","fanMode@EC[0xD4] 0x4D:0x8D=0x8D Ok","fanMode@EC
+[0xD4] 0x8D:0x4D=0x4D Ok","cpuCurveSpeed0@GetFan(1)[1] 0x96:0x3C=0x3C O
+k x2","cpuCurveSpeed1@GetFan(1)[2] 0x96:0x69=0x69 Ok x2","cpuCurveSpeed2
+@GetFan(1)[3] 0x96:0x80=0x80 Ok x2","cpuCurveSpeed3@GetFan(1)[4] 0x96:0x
+96=? Ok alreadySet x4","cpuCurveSpeed4@GetFan(1)[5] 0x96:0x96=? Ok alrea
+dySet x4","cpuCurveSpeed5@GetFan(1)[6] 0x96:0x96=? Ok alreadySet x4","cp
+uCurveSpeed6@GetFan(1)[7] 0x96:0x96=? Ok alreadySet x4","chargeLimit@EC[
+0xD7] 0xE4:0xD0=0xD0 Ok","chargeLimit@EC[0xD7] 0xD0:0xE4=0xE4 Ok","kbdBa
+cklight@EC[0xD3] 0x83:0x80=0x80 Ok x2","kbdBacklight@EC[0xD3] 0x80:0x83=
+0x83 Ok x2","coolerBoost@EC[0x98] 0x06:0x86=0x86 Ok","coolerBoost@EC[0x9
+8] 0x86:0x06=0x06 Ok"]}
+WYVERN-END

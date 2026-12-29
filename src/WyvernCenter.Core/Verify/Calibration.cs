@@ -56,6 +56,7 @@ public sealed class Calibration
     private const int SettleSeconds = 8;
     /// <summary>A setting that goes through MSI's service: off until the user switches that on.</summary>
     internal const string Optional = "optional: Settings → This laptop";
+    internal const string KeyboardTaken = "set; an RGB keyboard may ignore it";
 
     private readonly VerifySession _session;
     private readonly EcController _ec;
@@ -156,7 +157,8 @@ public sealed class Calibration
         var r = _session.Try(name);
         var note = string.Join("; ", _session.PutBack().Prepend(r.Message).Where(n => n != ""));
         if (_session.NotBack.Count > 0) return (CalibrationState.Unsure, "didn't go back as it was", note);
-        return r.Ok ? (CalibrationState.Works, "", note)
+        // Reading the byte back says nothing about the light itself: an RGB keyboard's own chip ignores it.
+        return r.Ok ? (CalibrationState.Works, name == "kbdBacklight" ? KeyboardTaken : "", note)
             : r is { Outcome: SetOutcome.Failed, Error: false } ? NotHere(note)
             : (CalibrationState.Unsure, "couldn't be checked this time", note);
     });
