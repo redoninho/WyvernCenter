@@ -56,10 +56,12 @@ jobs:
             release/WyvernCenter-*.zip
       - name: Publish the release
         # GitHub's own CLI (already on the runner) instead of a third-party action; this step alone may write the release.
+        # Always a pre-release first: people can test it, no installed copy is offered it. To make it the real release:
+        # tools\sign-release.ps1 <tag>, then gh release edit <tag> --prerelease=false --latest
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $files = @(Get-ChildItem release\WyvernCenter-*.zip, release\WyvernCenter-*.zip.sha256, release\WyvernCenter.exe.sha256 | ForEach-Object FullName)
-          gh release create $env:TAG @files --repo $env:GITHUB_REPOSITORY --title $env:TAG --generate-notes --verify-tag
+          gh release create $env:TAG @files --repo $env:GITHUB_REPOSITORY --title $env:TAG --generate-notes --verify-tag --prerelease
           if ($LASTEXITCODE -ne 0) { throw 'Creating the release failed.' }
